@@ -78,6 +78,10 @@ public class YoutubeController {
                     .end(Buffer.buffer(png));
         }, false);
 
+        // What a pack made from YouTube was made from, to update it: ?path=<library file>
+        router.get("/source").blockingHandler(ctx -> handle(ctx, () ->
+                json(ctx, 200, service.source(ctx.request().getParam("path")))), false);
+
         // Start a creation
         router.post("/jobs").blockingHandler(ctx -> handle(ctx, () -> {
             JsonObject body;

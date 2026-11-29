@@ -25,7 +25,11 @@ public final class YoutubePackJob {
 
     private static final int MAX_LOG_LINES = 200;
 
+    /** A creation, or the reading of the links for the dialog's preview. */
+    public enum Kind { PACK, PREVIEW }
+
     private final String id = UUID.randomUUID().toString();
+    private final Kind kind;
     private final long startedAt = System.currentTimeMillis();
     private State state = State.RUNNING;
     private Step step = Step.CHECKING;
@@ -40,6 +44,18 @@ public final class YoutubePackJob {
     private JsonObject result;
     private long endedAt;
     private volatile boolean cancelRequested;
+
+    public YoutubePackJob() {
+        this(Kind.PACK);
+    }
+
+    public YoutubePackJob(Kind kind) {
+        this.kind = kind;
+    }
+
+    public Kind getKind() {
+        return kind;
+    }
 
     public String getId() {
         return id;
@@ -114,6 +130,7 @@ public final class YoutubePackJob {
     public synchronized JsonObject toJson() {
         JsonObject o = new JsonObject()
                 .put("id", id)
+                .put("kind", kind.name())
                 .put("state", state.name())
                 .put("step", step.name())
                 .put("progress", Math.round(progress * 1000) / 1000.0)

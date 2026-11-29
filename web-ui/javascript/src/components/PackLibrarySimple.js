@@ -12,6 +12,7 @@ import {withTranslation} from "react-i18next";
 import {PackLibrary, mapStateToProps, mapDispatchToProps} from "./PackLibrary";
 import Modal from "./Modal";
 import YoutubePack from "./YoutubePack";
+import {requestYoutubeEdit} from "../utils/youtube";
 import DeviceUpdateButton from "./DeviceUpdateButton";
 import {simpleItems, movedOrder, storagePercent, packTitle, SIMPLE_SORTS} from "../utils/simpleLibrary";
 import {sizeUnit} from "../utils/purge";
@@ -231,6 +232,10 @@ export class PackLibrarySimple extends PackLibrary {
                             aria-label={t('simpleLibrary.card.preview', { title: item.title })} title={t('simpleLibrary.card.preview', { title: item.title })}>
                         <span className="glyphicon glyphicon-eye-open" aria-hidden="true"/>
                     </button>
+                    {item.youtube && <button type="button" className="ui-btn ui-btn-icon" onClick={() => requestYoutubeEdit(item.youtube.path)}
+                                             aria-label={t('youtubePack.edit.buttonOf', { title: item.title })} title={t('youtubePack.edit.buttonOf', { title: item.title })}>
+                        <span className="glyphicon glyphicon-film" aria-hidden="true"/>
+                    </button>}
                     {item.editable && <button type="button" className="ui-btn ui-btn-icon" onClick={this.onEditLibraryPack(item.editable)}
                                               aria-label={t('simpleLibrary.card.edit', { title: item.title })} title={t('simpleLibrary.card.edit', { title: item.title })}>
                         <span className="glyphicon glyphicon-edit" aria-hidden="true"/>

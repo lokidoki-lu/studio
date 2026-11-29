@@ -11,6 +11,12 @@
 
 ## Évolutions de cette version (STUdio pour Lunii Pack)
 
+**0.4.4** — import YouTube : aperçu des histoires avant la création du pack (titres à corriger et
+à écouter, histoires à retirer, déplacer ou ajouter), choix de la couverture, une vidéo ouverte
+depuis une playlist prend toute la playlist, et un pack créé depuis YouTube se modifie et se met à
+jour depuis la bibliothèque (seules les nouvelles vidéos sont téléchargées ; le pack garde son
+identité, version + 1).
+
 **0.4.3** — le dépôt devient [lokidoki-lu/studio](https://github.com/lokidoki-lu/studio) : STUdio y
 vérifie ses mises à jour, « Signaler un problème » y ouvre une issue, et les releases y sont publiées.
 

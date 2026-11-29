@@ -16,6 +16,16 @@ public class LibraryPack {
     private long timestamp;
     private StoryPackMetadata metadata;
     private volatile long size = -1;
+    /** An archive made from YouTube, which keeps what it was made from: it can be updated. */
+    private boolean youtube;
+
+    public boolean isYoutube() {
+        return youtube;
+    }
+
+    public void setYoutube(boolean youtube) {
+        this.youtube = youtube;
+    }
 
     public LibraryPack(Path path, long timestamp, StoryPackMetadata metadata) {
         this.path = path;

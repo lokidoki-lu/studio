@@ -2080,7 +2080,9 @@ public class LibraryService {
                 // Through the zip central directory: the assets are not read
                 StoryPackMetadata meta = packReader.readMetadata(path);
                 if (meta != null) {
-                    return Optional.of(new LibraryPack(path, Files.getLastModifiedTime(path).toMillis() , meta));
+                    LibraryPack pack = new LibraryPack(path, Files.getLastModifiedTime(path).toMillis() , meta);
+                    pack.setYoutube(hasYoutubeSource(path));
+                    return Optional.of(pack);
                 }
                 LOGGER.warn("Failed to read metadata for story pack: " + path.toString());
                 return Optional.empty();
@@ -2126,6 +2128,15 @@ public class LibraryService {
         return Optional.empty();
     }
 
+    /** Whether an archive keeps what it was made from on YouTube (central directory only). */
+    private static boolean hasYoutubeSource(Path path) {
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(path.toFile())) {
+            return zip.getEntry(YoutubePackBuilder.SOURCE_ENTRY) != null;
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
     private JsonObject getPackMetadata(LibraryPack pack) {
         JsonObject json = new JsonObject()
                 .put("format", pack.getMetadata().getFormat())
@@ -2134,6 +2145,9 @@ public class LibraryService {
                 .put("path", pack.getPath().getFileName().toString())
                 .put("timestamp", pack.getTimestamp())
                 .put("nightModeAvailable", pack.getMetadata().isNightModeAvailable());
+        if (pack.isYoutube()) {
+            json.put("youtube", true);
+        }
         Optional.ofNullable(pack.getMetadata().getTitle()).ifPresent(title -> json.put("title", title));
         Optional.ofNullable(pack.getMetadata().getDescription()).ifPresent(desc -> json.put("description", desc));
         Optional.ofNullable(pack.getMetadata().getThumbnail()).ifPresent(thumb -> json.put("image", "data:image/png;base64," + Base64.getEncoder().encodeToString(thumb)));

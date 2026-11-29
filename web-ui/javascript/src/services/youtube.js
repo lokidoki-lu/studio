@@ -46,3 +46,10 @@ export const cancelYoutubePack = (id) => {
     })
         .then(handleJsonOrError);
 };
+
+// What a pack made from YouTube was made from, to update it: {path, version, title, description,
+// urls, options, videos: [{id, title, group, duration}]}
+export const fetchYoutubeSource = (path) => {
+    return apiFetch('/api/youtube/source?path=' + encodeURIComponent(path))
+        .then(handleJsonOrError);
+};

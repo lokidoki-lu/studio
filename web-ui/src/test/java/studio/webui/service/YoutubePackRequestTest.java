@@ -60,6 +60,19 @@ class YoutubePackRequestTest {
     }
 
     @Test
+    void aVideoOpenedFromAPlaylistBringsTheWholePlaylist() {
+        String playlist = "https://www.youtube.com/playlist?list=PLm8ULHuq8W1IHm8Di3wbPH5LOQzcqU-qa";
+        YoutubePackRequest r = YoutubePackRequest.fromJson(new JsonObject().put("urls",
+                "https://www.youtube.com/watch?v=ojJKxiTChZU&list=PLm8ULHuq8W1IHm8Di3wbPH5LOQzcqU-qa\n"
+                        + "https://youtu.be/ojJKxiTChZU?list=PLm8ULHuq8W1IHm8Di3wbPH5LOQzcqU-qa&index=3\n"
+                        + "https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk&start_radio=1\n"
+                        + "https://www.youtube.com/watch?v=bcdefghijkl&list=WL"));
+        assertEquals(List.of(playlist,
+                "https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk&start_radio=1",
+                "https://www.youtube.com/watch?v=bcdefghijkl&list=WL"), r.urls);
+    }
+
+    @Test
     void refusals() {
         assertEquals(YoutubePackException.Code.INVALID_REQUEST, refusal(null));
         assertEquals(YoutubePackException.Code.INVALID_REQUEST, refusal(new JsonObject().put("urls", "")));
@@ -80,5 +93,32 @@ class YoutubePackRequestTest {
             many.add("https://youtu.be/abcdefghi" + (10 + i));
         }
         assertEquals(YoutubePackException.Code.INVALID_REQUEST, refusal(new JsonObject().put("urls", many)));
+    }
+
+    @Test
+    void videosChosenInThePreview() {
+        JsonObject ok = new JsonObject().put("urls", "abcdefghijk");
+        YoutubePackRequest none = YoutubePackRequest.fromJson(ok.copy());
+        assertNull(none.videos);
+        assertFalse(none.analyseOnly);
+        assertTrue(YoutubePackRequest.fromJson(ok.copy().put("analyseOnly", true)).analyseOnly);
+
+        YoutubePackRequest r = YoutubePackRequest.fromJson(ok.copy().put("videos", new JsonArray()
+                .add(new JsonObject().put("id", "abcdefghijk").put("title", "  Le\tmagot ").put("group", "Saison 1"))
+                .add(new JsonObject().put("id", "abcdefghijk").put("title", "doublon"))
+                .add(new JsonObject().put("id", "bcdefghijkl").put("title", "Le toutou"))));
+        assertEquals(2, r.videos.size());
+        assertEquals("Le magot", r.videos.get(0).title);
+        assertEquals("Saison 1", r.videos.get(0).group);
+        assertNull(r.videos.get(1).group);
+
+        assertEquals(YoutubePackException.Code.INVALID_REQUEST, refusal(ok.copy().put("videos", new JsonArray())));
+        assertEquals(YoutubePackException.Code.INVALID_REQUEST, refusal(ok.copy().put("videos", "abcdefghijk")));
+        assertEquals(YoutubePackException.Code.INVALID_REQUEST, refusal(ok.copy().put("videos", new JsonArray()
+                .add(new JsonObject().put("id", "--exec calc").put("title", "x")))));
+        assertEquals(YoutubePackException.Code.INVALID_REQUEST, refusal(ok.copy().put("videos", new JsonArray()
+                .add(new JsonObject().put("id", "abcdefghijk").put("title", " ")))));
+        assertEquals(YoutubePackException.Code.INVALID_REQUEST, refusal(ok.copy().put("videos", new JsonArray()
+                .add(new JsonObject().put("id", "abcdefghijk").put("title", "x".repeat(201))))));
     }
 }

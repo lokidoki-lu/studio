@@ -65,6 +65,8 @@ export function simpleItem(group, deviceUuids) {
         files: packs.length,
         timestamp: packs.reduce((latest, p) => Math.max(latest, p.timestamp || 0), 0),
         editable: packs.find(p => p.format === 'archive') || null,
+        // The newest archive made from YouTube, which can be updated from its videos
+        youtube: packs.find(p => p.format === 'archive' && p.youtube) || null,
         // Regardless of case: the device and story.json may not write the uuid alike
         onDevice: deviceUuids.some(uuid => String(uuid).toLowerCase() === String(group.uuid).toLowerCase())
     };
