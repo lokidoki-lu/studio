@@ -282,6 +282,125 @@ class YoutubePackServiceTest {
     }
 
     @Test
+    void thePreviewReadsTheLinksWithoutDownloading() throws Exception {
+        playlist(PLAYLIST, "Les Dalton",
+                entry("aaaaaaaaaa1", "Les Dalton - Le toutou (S01E02) | Dalton TV", 600),
+                entry("aaaaaaaaaa2", "Les Dalton - Le magot (S01E01) [HD]", 610),
+                entry("aaaaaaaaaa4", "Les Dalton - Bande-annonce", 20));
+        YoutubePackJob job = await(service().start(request(new JsonObject()
+                .put("urls", PLAYLIST).put("minDuration", 60).put("analyseOnly", true))));
+        JsonObject state = job.toJson();
+        assertEquals("DONE", state.getString("state"), state.encodePrettily());
+        assertEquals("PREVIEW", state.getString("kind"));
+        JsonObject result = state.getJsonObject("result");
+        assertEquals("preview", result.getString("kind"));
+        assertEquals("Les Dalton", result.getString("title"));
+        JsonArray videos = result.getJsonArray("videos");
+        // Cleaned and sorted as the pack would have them; the short video filtered out
+        assertEquals(2, videos.size());
+        assertEquals("aaaaaaaaaa2", videos.getJsonObject(0).getString("id"));
+        assertEquals("Le magot", videos.getJsonObject(0).getString("title"));
+        assertEquals("Les Dalton - Le magot (S01E01) [HD]", videos.getJsonObject(0).getString("raw"));
+        assertEquals(610.0, videos.getJsonObject(0).getDouble("duration"));
+        // Nothing downloaded, converted, spoken nor added
+        assertTrue(commands.stream().noneMatch(c -> c.contains("bestaudio/best") || c.contains("-i")), commands.toString());
+        assertEquals(0, voiceCalls[0]);
+        try (java.util.stream.Stream<Path> files = Files.list(libraryDir)) {
+            assertEquals(0, files.count());
+        }
+    }
+
+    @Test
+    void thePackIsMadeFromTheVideosChosenInThePreview() throws Exception {
+        playlist(PLAYLIST, "Les Dalton", entry("aaaaaaaaaa1", "Un", 600), entry("aaaaaaaaaa2", "Deux", 600));
+        YoutubePackJob job = await(service().start(request(new JsonObject()
+                .put("urls", PLAYLIST).put("pauses", false).put("title", "Mes Dalton")
+                .put("videos", new JsonArray()
+                        .add(new JsonObject().put("id", "aaaaaaaaaa2").put("title", "Le magot"))
+                        .add(new JsonObject().put("id", "aaaaaaaaaa1").put("title", "Le toutou").put("group", "Saison 1"))))));
+        JsonObject state = job.toJson();
+        assertEquals("DONE", state.getString("state"), state.encodePrettily());
+        assertEquals("PACK", state.getString("kind"));
+        assertEquals(2, state.getJsonObject("result").getInteger("stories"));
+        // The links are not read again; the titles are the edited ones, in the chosen order
+        assertTrue(commands.stream().noneMatch(c -> c.contains("-J")), commands.toString());
+        assertTrue(spokenTexts.contains("Le magot"));
+        assertTrue(spokenTexts.contains("Le toutou"));
+        assertTrue(spokenTexts.contains("Mes Dalton"));
+        List<String> downloads = commands.stream().filter(c -> c.contains("bestaudio/best"))
+                .map(c -> c.get(c.size() - 1)).collect(Collectors.toList());
+        assertEquals(List.of("https://www.youtube.com/watch?v=aaaaaaaaaa2", "https://www.youtube.com/watch?v=aaaaaaaaaa1"), downloads);
+        assertTrue(Files.isRegularFile(libraryDir.resolve("Mes Dalton.zip")));
+    }
+
+    @Test
+    void aPackMadeFromYoutubeIsUpdatedWithoutDownloadingItsStoriesAgain() throws Exception {
+        playlist(PLAYLIST, "Les Dalton", entry("aaaaaaaaaa1", "Un", 600), entry("aaaaaaaaaa2", "Deux", 600));
+        YoutubePackService service = service();
+        YoutubePackJob made = await(service.start(request(new JsonObject()
+                .put("urls", PLAYLIST).put("pauses", false).put("title", "Mes Dalton").put("bitrate", 64)
+                .put("videos", new JsonArray()
+                        .add(new JsonObject().put("id", "aaaaaaaaaa1").put("title", "Le magot").put("duration", 600))
+                        .add(new JsonObject().put("id", "aaaaaaaaaa2").put("title", "Le toutou"))))));
+        assertEquals("DONE", made.toJson().getString("state"), made.toJson().encodePrettily());
+        String uuid = made.toJson().getJsonObject("result").getString("uuid");
+
+        // What it was made from, kept in the pack
+        JsonObject source = service.source("Mes Dalton.zip");
+        assertEquals("Mes Dalton", source.getString("title"));
+        assertEquals(1, source.getInteger("version"));
+        assertEquals(List.of(PLAYLIST), source.getJsonArray("urls").getList());
+        assertEquals(64, source.getJsonObject("options").getInteger("bitrate"));
+        assertEquals("Le magot", source.getJsonArray("videos").getJsonObject(0).getString("title"));
+        assertEquals(600.0, source.getJsonArray("videos").getJsonObject(0).getDouble("duration"));
+
+        // Updated: a title changed, a story removed, a new video added
+        commands.clear();
+        spokenTexts.clear();
+        YoutubePackJob updated = await(service.start(request(new JsonObject()
+                .put("urls", new JsonArray().add(PLAYLIST).add("https://youtu.be/bbbbbbbbbb1"))
+                .put("pauses", false).put("title", "Mes Dalton").put("replace", "Mes Dalton.zip")
+                .put("videos", new JsonArray()
+                        .add(new JsonObject().put("id", "bbbbbbbbbb1").put("title", "Le nouveau"))
+                        .add(new JsonObject().put("id", "aaaaaaaaaa1").put("title", "Le magot d'or"))))));
+        JsonObject state = updated.toJson();
+        assertEquals("DONE", state.getString("state"), state.encodePrettily());
+        JsonObject result = state.getJsonObject("result");
+        assertEquals("Mes Dalton.zip", result.getString("path"));
+        assertEquals(uuid, result.getString("uuid"));
+        assertTrue(result.getBoolean("updated"));
+        assertEquals(1, result.getInteger("reused"));
+        assertEquals(2, result.getInteger("stories"));
+        // Only the new video downloaded and converted
+        List<String> downloads = commands.stream().filter(c -> c.contains("bestaudio/best"))
+                .map(c -> c.get(c.size() - 1)).collect(Collectors.toList());
+        assertEquals(List.of("https://www.youtube.com/watch?v=bbbbbbbbbb1"), downloads);
+        assertEquals(1, commands.stream().filter(c -> c.get(0).equals("ffmpeg") && c.contains("-i")).count());
+        assertTrue(spokenTexts.contains("Le magot d'or"));
+
+        // Replaced in place: one file, version 2, the reused audio is the one of the first pack
+        try (java.util.stream.Stream<Path> files = Files.list(libraryDir)) {
+            assertEquals(List.of("Mes Dalton.zip"), files.map(p -> p.getFileName().toString()).collect(Collectors.toList()));
+        }
+        JsonObject again = service.source("Mes Dalton.zip");
+        assertEquals(2, again.getInteger("version"));
+        assertEquals(List.of("bbbbbbbbbb1", "aaaaaaaaaa1"), again.getJsonArray("videos").stream()
+                .map(o -> ((JsonObject) o).getString("id")).collect(Collectors.toList()));
+        try (ZipFile z = new ZipFile(libraryDir.resolve("Mes Dalton.zip").toFile())) {
+            JsonObject kept = new JsonObject(new String(z.getInputStream(z.getEntry("youtube.json")).readAllBytes(), StandardCharsets.UTF_8));
+            String audio = kept.getJsonArray("videos").getJsonObject(1).getString("audio");
+            assertEquals("mp3 of audio aaaaaaaaaa1", new String(z.getInputStream(z.getEntry(audio)).readAllBytes(), StandardCharsets.UTF_8));
+            assertNotNull(z.getEntry(kept.getJsonArray("videos").getJsonObject(1).getString("thumbnail")));
+        }
+
+        // A pack that does not come from YouTube, or a name outside the library, is refused
+        Files.write(libraryDir.resolve("autre.zip"), new byte[]{'P', 'K', 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0});
+        assertEquals(YoutubePackException.Code.NOT_FOUND, assertThrows(YoutubePackException.class, () -> service.source("autre.zip")).getCode());
+        assertEquals(YoutubePackException.Code.INVALID_REQUEST, assertThrows(YoutubePackException.class, () -> service.source("../Mes Dalton.zip")).getCode());
+        assertEquals(YoutubePackException.Code.NOT_FOUND, assertThrows(YoutubePackException.class, () -> service.source("absent.zip")).getCode());
+    }
+
+    @Test
     void stopsDownloadingWhenYoutubeBlocks() throws Exception {
         playlist(PLAYLIST, "Bloqu\u00e9e", entry("ccccccccccc", "Un", 100), entry("ccccccccccd", "Deux", 100), entry("cccccccccce", "Trois", 100));
         blocking.add("ccccccccccd");

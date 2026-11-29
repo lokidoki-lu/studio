@@ -47,6 +47,12 @@ import java.util.zip.ZipOutputStream;
 public final class YoutubePackBuilder {
 
     public static final int WIDTH = 320;
+    /** The entry of the archive that keeps what a pack was made from. STUdio ignores it. */
+    public static final String SOURCE_ENTRY = "youtube.json";
+    /** The folder of the archive that keeps the downloaded thumbnails. */
+    public static final String THUMBNAILS_DIR = "youtube/";
+    /** A thumbnail larger than this is not kept. */
+    static final long MAX_KEPT_THUMBNAIL = 1024 * 1024;
     public static final int HEIGHT = 240;
 
     /** One story of the pack. */
@@ -59,13 +65,23 @@ public final class YoutubePackBuilder {
         final Path audio;
         /** Source image (thumbnail), or null: a text image is drawn instead. */
         final BufferedImage image;
+        /** The thumbnail as downloaded (JPEG), kept in the pack to update it later; or null. */
+        final Path thumbnailFile;
+        /** Seconds, 0 when unknown. */
+        final double duration;
 
         public Story(String title, String key, String group, Path audio, BufferedImage image) {
+            this(title, key, group, audio, image, null, 0);
+        }
+
+        public Story(String title, String key, String group, Path audio, BufferedImage image, Path thumbnailFile, double duration) {
             this.title = title;
             this.key = key;
             this.group = group;
             this.audio = audio;
             this.image = image;
+            this.thumbnailFile = thumbnailFile;
+            this.duration = duration;
         }
     }
 
@@ -77,6 +93,19 @@ public final class YoutubePackBuilder {
         final int menuSize;
         final boolean autoplayNext;
         final YoutubeImageStyle imageStyle;
+        /** The pack's version: 1, one more at each update. */
+        int version = 1;
+        /**
+         * What the pack was made from (links, settings), written to {@value #SOURCE_ENTRY} with the
+         * list of its videos, so that it can be updated; null: not written.
+         */
+        JsonObject source;
+
+        public Settings withSource(JsonObject source, int version) {
+            this.source = source;
+            this.version = Math.max(1, version);
+            return this;
+        }
 
         public Settings(String title, String description, String packId, int menuSize, boolean autoplayNext) {
             this(title, description, packId, menuSize, autoplayNext, YoutubeImageStyle.DEFAULT);
@@ -235,7 +264,7 @@ public final class YoutubePackBuilder {
                 .put("format", "v1")
                 .put("title", settings.title)
                 .put("description", settings.description)
-                .put("version", 1)
+                .put("version", settings.version)
                 .put("nightModeAvailable", false)
                 .put("stageNodes", stages)
                 .put("actionNodes", actions);
@@ -249,6 +278,42 @@ public final class YoutubePackBuilder {
             zip.putNextEntry(new ZipEntry("thumbnail.png"));
             zip.write(coverPng);
             zip.closeEntry();
+            if (settings.source != null) {
+                // What the pack was made from, and where each video's audio is: updating the pack
+                // keeps the stories it has without downloading them again
+                JsonArray videos = new JsonArray();
+                for (int i = 0; i < stories.size(); i++) {
+                    Story s = stories.get(i);
+                    String videoId = s.key.startsWith("yt:") ? s.key.substring(3) : s.key;
+                    JsonObject v = new JsonObject().put("id", videoId).put("title", s.title).put("group", s.group)
+                            .put("duration", s.duration).put("audio", "assets/" + storyAudio.get(i));
+                    if (s.thumbnailFile != null && Files.isRegularFile(s.thumbnailFile) && Files.size(s.thumbnailFile) <= MAX_KEPT_THUMBNAIL) {
+                        v.put("thumbnail", THUMBNAILS_DIR + videoId + ".jpg");
+                    }
+                    videos.add(v);
+                }
+                JsonObject source = settings.source.copy()
+                        .put("format", 1)
+                        .put("packId", settings.packId)
+                        .put("title", settings.title)
+                        .put("description", settings.description)
+                        .put("videos", videos);
+                zip.putNextEntry(new ZipEntry(SOURCE_ENTRY));
+                zip.write(source.encodePrettily().getBytes(StandardCharsets.UTF_8));
+                zip.closeEntry();
+                java.util.Set<String> written = new java.util.HashSet<>();
+                for (int i = 0; i < videos.size(); i++) {
+                    String entry = videos.getJsonObject(i).getString("thumbnail");
+                    if (entry != null && written.add(entry)) {
+                        Story s = stories.get(i);
+                        zip.setLevel(Deflater.NO_COMPRESSION);
+                        zip.putNextEntry(new ZipEntry(entry));
+                        Files.copy(s.thumbnailFile, zip);
+                        zip.closeEntry();
+                    }
+                }
+                zip.setLevel(Deflater.DEFAULT_COMPRESSION);
+            }
             zip.putNextEntry(new ZipEntry("assets/"));
             zip.closeEntry();
             for (Map.Entry<String, Object> a : assets.files.entrySet()) {

@@ -335,6 +335,31 @@ Microsoft).
   default), `gray` (shades of grey, contrast stretched), `drawing` (white outlines on black, like
   the official packs) or `negative` (inverted shades of grey). The title bands are drawn after, so
   they stay readable.
+- `analyseOnly`: `true` only reads the links (step `ANALYSING`) and gives, as the job's `result`,
+  the stories the pack would hold, filtered, titled and ordered with the settings above: nothing is
+  downloaded, spoken nor added. This is the dialog's preview:
+  `{"kind": "preview", "title": "Les Dalton", "videos": [{"id": "aaaaaaaaaa2", "title": "Le magot",
+  "raw": "Les Dalton - Le magot (S01E01) [HD]", "group": "Saison 1", "duration": 610.0}, …]}`
+  (`group`: sub-menu, or null; `duration`: seconds, 0 when unknown).
+- `videos`: the stories kept in the preview, in the pack's order, with their titles (possibly
+  edited): `[{"id": "aaaaaaaaaa2", "title": "Le magot", "group": "Saison 1"}, …]`. 1 to 200, an
+  11-character video id each, a title of 1 to 200 characters; a repeated id is kept once. The links
+  are then not read again (`urls` is still required: the pack's identifier derives from it), and
+  the title defaults to the single story's title, else "Mes histoires".
+- `replace`: with `videos`, the library file of a pack made from YouTube to update (as `GET
+  /api/youtube/source` names it). The stories it already has keep their audio and thumbnail (taken
+  from the pack: not downloaded nor converted again, so the settings of their audio stay those of
+  the first creation); the others are downloaded. The pack keeps its identifier and node uuids, its
+  version goes up by one, and it takes the place of that file. `result.updated` is then `true` and
+  `result.reused` counts the stories taken from the pack.
+
+Every pack made from YouTube keeps what it was made from in `youtube.json` (links, settings, title,
+description, and each video's id, title, sub-menu, duration and audio asset) and its downloaded
+thumbnails in `youtube/`; STUdio ignores these entries otherwise. The library lists such an archive
+with `"youtube": true`. `GET /api/youtube/source?path=<file>` →
+`{"path", "version", "title", "description", "urls", "options", "videos": [{"id", "title", "group",
+"duration"}]}`; `404 NOT_FOUND` for a pack without `youtube.json` (made elsewhere, or before) or a
+file not in the library, `400` for a name that is not a plain `.zip` file name.
 
 `GET /api/youtube/image-styles/<style>.png` → a 320×240 sample picture in that style (a drawn
 landscape with a title band), for the dialog's preview; `404` for an unknown style.
@@ -362,6 +387,7 @@ one; `204` without a body when there has been none) →
  "log": ["Analyse de https://…", "…"]}
 ```
 
+- `kind`: `PACK` (a creation) or `PREVIEW` (`analyseOnly`).
 - `state`: `RUNNING`, `DONE`, `FAILED`, `CANCELLED`.
 - `step`: `CHECKING`, `ANALYSING`, `DOWNLOADING`, `CONVERTING`, `VOICES`, `WRITING`, `FINISHED`.
 - `progress`: 0 to 1, over the whole creation.

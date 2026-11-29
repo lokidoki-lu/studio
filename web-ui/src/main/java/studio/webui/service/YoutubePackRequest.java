@@ -26,6 +26,8 @@ public final class YoutubePackRequest {
     public static final int MAX_LINKS = 20;
     public static final int MAX_TITLE = 100;
     public static final int MAX_DESCRIPTION = 500;
+    /** A story's title, as the voice reads it. */
+    public static final int MAX_STORY_TITLE = 200;
     public static final Set<Integer> BITRATES = Set.of(48, 64, 96, 128);
     public static final int DEFAULT_BITRATE = 96;
     public static final int DEFAULT_MENU_SIZE = 10;
@@ -54,11 +56,41 @@ public final class YoutubePackRequest {
     public final int bitrate;
     public final int maxVideos;
     public final YoutubeImageStyle imageStyle;
+    /** Only read the links and give the videos found, for the dialog's preview: no pack is made. */
+    public final boolean analyseOnly;
+    /**
+     * The videos chosen in the preview, in order, with their (edited) titles: the links are not read
+     * again. Null: everything the links hold, as before.
+     */
+    public final List<Chosen> videos;
+    /**
+     * The library file of a pack made from YouTube to update with {@link #videos}: the stories it
+     * already has keep their audio, the pack keeps its identity (version + 1) and its file. Null: a
+     * new pack.
+     */
+    public final String replace;
+
+    /** A video kept in the preview. */
+    public static final class Chosen {
+        public final String id;
+        public final String title;
+        /** Sub-menu (playlist or season), or null. */
+        public final String group;
+        /** Seconds, 0 when unknown. */
+        public final double duration;
+
+        Chosen(String id, String title, String group, double duration) {
+            this.id = id;
+            this.title = title;
+            this.group = group;
+            this.duration = duration;
+        }
+    }
 
     private YoutubePackRequest(List<String> urls, String title, String description, String voice, String engine,
                                boolean cleanTitles, boolean sponsorBlock, boolean seasons, boolean autoplayNext,
                                boolean pauses, int minDuration, int maxDuration, int menuSize, int bitrate, int maxVideos,
-                               YoutubeImageStyle imageStyle) {
+                               YoutubeImageStyle imageStyle, boolean analyseOnly, List<Chosen> videos, String replace) {
         this.urls = urls;
         this.title = title;
         this.description = description;
@@ -75,6 +107,9 @@ public final class YoutubePackRequest {
         this.bitrate = bitrate;
         this.maxVideos = maxVideos;
         this.imageStyle = imageStyle;
+        this.analyseOnly = analyseOnly;
+        this.videos = videos;
+        this.replace = replace;
     }
 
     public static YoutubePackRequest fromJson(JsonObject body) {
@@ -141,11 +176,81 @@ public final class YoutubePackRequest {
         String style = text(body, "imageStyle", 20);
         YoutubeImageStyle imageStyle = style == null ? YoutubeImageStyle.DEFAULT
                 : YoutubeImageStyle.fromId(style).orElseThrow(() -> invalid("Style d'image inconnu : " + style));
+        boolean analyseOnly = bool(body, "analyseOnly", false);
+        List<Chosen> videos = analyseOnly ? null : chosen(body.getValue("videos"));
+        String replace = analyseOnly ? null : text(body, "replace", 255);
+        if (replace != null && videos == null) {
+            throw invalid("La mise \u00e0 jour d'un pack demande la liste de ses vid\u00e9os");
+        }
         return new YoutubePackRequest(List.copyOf(normalized), title, description == null ? "" : description, voice, engine,
                 bool(body, "cleanTitles", true), bool(body, "sponsorBlock", true), bool(body, "seasons", true),
                 bool(body, "autoplayNext", false), bool(body, "pauses", true),
                 minDuration, maxDuration, integer(body, "menuSize", DEFAULT_MENU_SIZE, 0, 50), bitrate,
-                integer(body, "maxVideos", DEFAULT_MAX_VIDEOS, 1, MAX_VIDEOS), imageStyle);
+                integer(body, "maxVideos", DEFAULT_MAX_VIDEOS, 1, MAX_VIDEOS), imageStyle, analyseOnly, videos, replace);
+    }
+
+    /** The settings, as a pack made from YouTube keeps them to be updated later. */
+    public JsonObject optionsJson() {
+        JsonObject o = new JsonObject()
+                .put("cleanTitles", cleanTitles)
+                .put("sponsorBlock", sponsorBlock)
+                .put("seasons", seasons)
+                .put("autoplayNext", autoplayNext)
+                .put("pauses", pauses)
+                .put("minDuration", minDuration)
+                .put("maxDuration", maxDuration)
+                .put("menuSize", menuSize)
+                .put("bitrate", bitrate)
+                .put("maxVideos", maxVideos)
+                .put("imageStyle", imageStyle.id);
+        if (voice != null) {
+            o.put("voice", voice);
+        }
+        if (engine != null) {
+            o.put("engine", engine);
+        }
+        return o;
+    }
+
+    /** The videos kept in the preview: an id, a title, a sub-menu. Null when none were sent. */
+    private static List<Chosen> chosen(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof JsonArray)) {
+            throw invalid("videos doit \u00eatre une liste");
+        }
+        JsonArray array = (JsonArray) raw;
+        if (array.isEmpty()) {
+            throw invalid("Gardez au moins une vid\u00e9o");
+        }
+        if (array.size() > MAX_VIDEOS) {
+            throw invalid("Au plus " + MAX_VIDEOS + " vid\u00e9os par pack");
+        }
+        List<Chosen> list = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
+        for (Object o : array) {
+            if (!(o instanceof JsonObject)) {
+                throw invalid("videos doit contenir des objets");
+            }
+            JsonObject v = (JsonObject) o;
+            Object id = v.getValue("id");
+            if (!(id instanceof String) || !VIDEO_ID.matcher((String) id).matches()) {
+                throw invalid("Identifiant de vid\u00e9o invalide : " + id);
+            }
+            if (ids.contains(id)) {
+                continue;
+            }
+            String t = text(v, "title", MAX_STORY_TITLE);
+            if (t == null) {
+                throw invalid("Chaque histoire doit avoir un titre");
+            }
+            ids.add((String) id);
+            Object d = v.getValue("duration");
+            double duration = d instanceof Number && ((Number) d).doubleValue() > 0 ? ((Number) d).doubleValue() : 0;
+            list.add(new Chosen((String) id, t, text(v, "group", MAX_TITLE), duration));
+        }
+        return List.copyOf(list);
     }
 
     /**

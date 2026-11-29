@@ -216,3 +216,138 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+/* The preview: the stories found in the links, before anything is downloaded */
+.youtube-pack-with-listen {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+}
+
+.youtube-pack-preview-list {
+    max-height: 50vh;
+    overflow: auto;
+    margin-top: 10px;
+    border: 1px solid var(--ui-border, #e3e6eb);
+    border-radius: var(--ui-radius-sm, 6px);
+}
+
+.youtube-pack-preview-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+    color: var(--ui-text, #1f2430);
+}
+
+.youtube-pack-preview-table th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    padding: 6px;
+    background-color: var(--ui-surface, #ffffff);
+    border-bottom: 1px solid var(--ui-border, #e3e6eb);
+    font-weight: 600;
+    text-align: left;
+}
+
+.youtube-pack-preview-table td {
+    padding: 4px 6px;
+    border-bottom: 1px solid var(--ui-border, #e3e6eb);
+    vertical-align: middle;
+}
+
+.youtube-pack-preview-table tr:last-child td {
+    border-bottom: none;
+}
+
+.youtube-pack-preview-table tr.removed td {
+    opacity: .45;
+}
+
+.youtube-pack-preview-table tr.removed .youtube-pack-actions {
+    opacity: 1;
+}
+
+.youtube-pack-thumb img {
+    display: block;
+    width: 80px;
+    height: 45px;
+    object-fit: cover;
+    border-radius: 4px;
+    background-color: var(--ui-surface-muted, #f8f9fb);
+}
+
+.youtube-pack-story {
+    width: 100%;
+    min-width: 160px;
+}
+
+.youtube-pack-raw {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--ui-text-muted, #6b7280);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 360px;
+}
+
+.youtube-pack-group {
+    max-width: 140px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ui-text-muted, #6b7280);
+}
+
+.youtube-pack-duration {
+    text-align: right;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.youtube-pack-actions {
+    white-space: nowrap;
+    text-align: right;
+}
+
+.youtube-pack-actions .ui-btn,
+.youtube-pack-listen {
+    padding: 3px 7px;
+    margin-left: 2px;
+}
+
+.youtube-pack-listen.speaking {
+    border-color: var(--ui-accent, #3b6fd8);
+    color: var(--ui-accent, #3b6fd8);
+}
+
+@media (max-width: 600px) {
+    .youtube-pack-thumb,
+    .youtube-pack-group {
+        display: none;
+    }
+}
+
+/* Updating a pack made from YouTube */
+.youtube-pack-editing {
+    font-weight: 600;
+}
+
+.youtube-pack-new {
+    display: inline-block;
+    margin-top: 2px;
+    padding: 0 6px;
+    border-radius: 8px;
+    font-size: 11px;
+    background-color: var(--ui-accent-soft, rgba(59, 111, 216, .12));
+    color: var(--ui-accent, #3b6fd8);
+}
+
+.youtube-pack-add {
+    margin-top: 10px;
+}
+
+.youtube-pack-add textarea {
+    flex: 1;
+}

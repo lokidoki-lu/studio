@@ -4,7 +4,9 @@
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */
 
-import {parseLinks, defaultForm, imageStyleSampleUrl, formProblem, buildRequest, isRunning, isFinished, progressPercent, lastLines} from './youtube';
+import {parseLinks, defaultForm, imageStyleSampleUrl, formProblem, buildRequest, isRunning, isFinished, progressPercent, lastLines,
+    buildPreviewRequest, previewFromResult, previewProblem, buildPackRequest, formatDuration, isPreviewJob,
+    formFromSource, previewFromSource, mergePreview, appendLinks} from './youtube';
 
 describe('YouTube dialog', () => {
 
@@ -95,5 +97,70 @@ describe('picture style', () => {
     it('previews a style with a sample picture', () => {
         expect(imageStyleSampleUrl('gray')).toBe('/api/youtube/image-styles/gray.png');
         expect(imageStyleSampleUrl('../x')).toBe('/api/youtube/image-styles/color.png');
+    });
+});
+
+describe('preview', () => {
+    const form = {...defaultForm(null), links: 'https://youtu.be/aaaaaaaaaa1', title: 'Mes Dalton'};
+
+    it('asks only to read the links', () => {
+        expect(buildPreviewRequest(form)).toMatchObject({urls: ['https://youtu.be/aaaaaaaaaa1'], analyseOnly: true, title: 'Mes Dalton'});
+        expect(isPreviewJob({kind: 'PREVIEW'})).toBe(true);
+        expect(isPreviewJob({kind: 'PACK'})).toBe(false);
+        expect(isPreviewJob(null)).toBe(false);
+    });
+
+    it('makes the pack from the stories kept, with their titles', () => {
+        const preview = previewFromResult({title: 'Les Dalton', videos: [
+            {id: 'aaaaaaaaaa1', title: 'Le magot', raw: 'Les Dalton - Le magot', group: 'Saison 1', duration: 610},
+            {id: 'aaaaaaaaaa2', title: '', raw: 'Le toutou', duration: 0},
+            {title: 'sans identifiant'}
+        ]});
+        expect(preview.title).toBe('Les Dalton');
+        expect(preview.videos).toHaveLength(2);
+        expect(preview.videos[1].title).toBe('Le toutou');
+        preview.videos[0].title = '  Le magot  ';
+        preview.videos[1].keep = false;
+        expect(previewProblem(preview)).toBeNull();
+        expect(buildPackRequest(form, preview).videos).toEqual([{id: 'aaaaaaaaaa1', title: 'Le magot', group: 'Saison 1', duration: 610}]);
+    });
+
+    it('refuses an empty pack or an empty title', () => {
+        const preview = previewFromResult({videos: [{id: 'aaaaaaaaaa1', title: 'Un'}]});
+        preview.videos[0].title = '  ';
+        expect(previewProblem(preview)).toBe('youtubePack.preview.emptyTitle');
+        preview.videos[0].keep = false;
+        expect(previewProblem(preview)).toBe('youtubePack.preview.noVideo');
+    });
+
+    it('formats durations', () => {
+        expect(formatDuration(0)).toBe('');
+        expect(formatDuration(45)).toBe('0:45');
+        expect(formatDuration(610)).toBe('10:10');
+        expect(formatDuration(3723)).toBe('1:02:03');
+    });
+});
+
+describe('updating a YouTube pack', () => {
+    it('restores the form and the stories of the pack', () => {
+        const source = {title: 'Mes Dalton', description: 'Le soir', urls: ['https://youtu.be/aaaaaaaaaa1', 'PL'],
+            options: {cleanTitles: false, minDuration: 90, maxDuration: 0, bitrate: 128, imageStyle: 'gray', menuSize: 0},
+            videos: [{id: 'aaaaaaaaaa1', title: 'Le magot', duration: 600}]};
+        const form = formFromSource(source, null);
+        expect(form).toMatchObject({title: 'Mes Dalton', description: 'Le soir', links: 'https://youtu.be/aaaaaaaaaa1\nPL',
+            cleanTitles: false, minMinutes: '1.5', maxMinutes: '', bitrate: 128, imageStyle: 'gray', menuSize: 0, sponsorBlock: true});
+        const preview = previewFromSource(source);
+        expect(preview.videos).toEqual([expect.objectContaining({id: 'aaaaaaaaaa1', title: 'Le magot', inPack: true, keep: true})]);
+        expect(buildPackRequest(form, preview, 'Mes Dalton.zip')).toMatchObject({replace: 'Mes Dalton.zip',
+            videos: [{id: 'aaaaaaaaaa1', title: 'Le magot', duration: 600}]});
+    });
+
+    it('adds the new stories after the others, once', () => {
+        const preview = previewFromSource({videos: [{id: 'aaaaaaaaaa1', title: 'Un'}]});
+        const merged = mergePreview(preview, {videos: [{id: 'aaaaaaaaaa1', title: 'Un bis'}, {id: 'bbbbbbbbbb1', title: 'Deux'}]});
+        expect(merged.added).toBe(1);
+        expect(merged.duplicates).toBe(1);
+        expect(merged.preview.videos.map(v => [v.id, v.title, !!v.inPack])).toEqual([['aaaaaaaaaa1', 'Un', true], ['bbbbbbbbbb1', 'Deux', false]]);
+        expect(appendLinks('a\nb', 'b\nc')).toBe('a\nb\nc');
     });
 });

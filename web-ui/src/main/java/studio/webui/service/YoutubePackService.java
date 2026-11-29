@@ -39,6 +39,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -444,7 +445,7 @@ public class YoutubePackService {
         synchronized (this) {
             // Checked again: another creation may have started while the tools were probed
             ensureIdle();
-            YoutubePackJob job = new YoutubePackJob();
+            YoutubePackJob job = new YoutubePackJob(request.analyseOnly ? YoutubePackJob.Kind.PREVIEW : YoutubePackJob.Kind.PACK);
             jobs.put(job.getId(), job);
             while (jobs.size() > KEPT_JOBS) {
                 jobs.remove(jobs.keySet().iterator().next());
@@ -502,6 +503,8 @@ public class YoutubePackService {
         Path audio;
         Path thumbnail;
         Path converted;
+        /** Taken from the pack being updated: neither downloaded nor converted again. */
+        boolean reused;
 
         Video(String id, String raw, String author, double duration, String group) {
             this.id = id;
@@ -527,236 +530,15 @@ public class YoutubePackService {
             work = Files.createDirectories(tmpRoot).resolve(job.getId());
             Files.createDirectories(work);
 
-            // 1) What the links hold
+            // 1) What the links hold, or the videos chosen in the preview
             job.step(YoutubePackJob.Step.ANALYSING, 0.01);
-            List<List<Video>> blocks = new ArrayList<>();
-            String playlistTitle = null;
-            int playlists = 0;
-            List<Video> singles = new ArrayList<>();
-            for (int k = 0; k < req.urls.size(); k++) {
-                checkCancel(job);
-                String url = req.urls.get(k);
-                job.item(k + 1, req.urls.size(), url);
-                job.log("Analyse de " + url);
-                JsonObject info;
-                try {
-                    info = metadata(t, url, job);
-                } catch (IOException e) {
-                    // A link that does not answer in time (or yt-dlp that cannot start) costs this
-                    // link only, not the creation
-                    job.warn("lien ignor\u00e9, yt-dlp n'a pas pu le lire : " + url + " (" + describe(e) + ")");
-                    continue;
-                }
-                if (info == null) {
-                    continue;
-                }
-                JsonArray entries = info.getJsonArray("entries");
-                if (entries != null) {
-                    playlists++;
-                    String group = Optional.ofNullable(info.getString("title")).orElse("Playlist");
-                    playlistTitle = group;
-                    List<Video> block = new ArrayList<>();
-                    int others = 0;
-                    for (Object o : entries) {
-                        if (o instanceof JsonObject && isVideoEntry((JsonObject) o)) {
-                            block.add(video((JsonObject) o, group));
-                        } else {
-                            others++;
-                        }
-                    }
-                    if (block.isEmpty() && others > 0) {
-                        // A channel page lists its tabs (Videos, Shorts\u2026), not videos
-                        job.warn("lien non pris en charge (cha\u00eene ou onglet) : " + url
-                                + ". Collez le lien d'une playlist ou de vid\u00e9os.");
-                        continue;
-                    }
-                    job.log("  playlist \u00ab " + group + " \u00bb : " + block.size() + " vid\u00e9o(s)");
-                    blocks.add(block);
-                } else if (info.getString("id") != null) {
-                    Video v = video(info, null);
-                    job.log("  vid\u00e9o \u00ab " + v.raw + " \u00bb" + (v.duration > 0 ? " (" + hms(v.duration) + ")" : ""));
-                    singles.add(v);
-                }
+            Analysis analysis = req.videos != null ? chosen(req, job) : analyse(t, req, job);
+            if (req.analyseOnly) {
+                job.log(analysis.videos.size() + " vid\u00e9o(s) trouv\u00e9e(s) : v\u00e9rifiez les titres puis cr\u00e9ez le pack");
+                result = analysis.toJson();
+            } else {
+                result = create(job, req, t, work, analysis.videos, analysis.title);
             }
-            if (!singles.isEmpty()) {
-                blocks.add(singles);
-            }
-
-            // Duration bounds, duplicates, count limit
-            Set<String> seen = new LinkedHashSet<>();
-            int total = 0;
-            for (List<Video> block : blocks) {
-                block.removeIf(v -> {
-                    if (req.minDuration > 0 && v.duration > 0 && v.duration < req.minDuration) {
-                        job.log("  - ignor\u00e9e, trop courte (" + hms(v.duration) + ") : " + v.raw);
-                        return true;
-                    }
-                    if (req.maxDuration > 0 && v.duration > req.maxDuration) {
-                        job.log("  - ignor\u00e9e, trop longue (" + hms(v.duration) + ") : " + v.raw);
-                        return true;
-                    }
-                    return !seen.add(v.id);
-                });
-            }
-            for (List<Video> block : blocks) {
-                if (total + block.size() > req.maxVideos) {
-                    int keep = Math.max(0, req.maxVideos - total);
-                    job.warn((block.size() - keep) + " vid\u00e9o(s) laiss\u00e9e(s) de c\u00f4t\u00e9 : au plus " + req.maxVideos + " par pack");
-                    block.subList(keep, block.size()).clear();
-                }
-                total += block.size();
-            }
-            blocks.removeIf(List::isEmpty);
-            if (total == 0) {
-                throw new YoutubePackException(YoutubePackException.Code.NOTHING_DOWNLOADED,
-                        "aucune vid\u00e9o \u00e0 t\u00e9l\u00e9charger (lien invalide, vid\u00e9o priv\u00e9e ou filtr\u00e9e par la dur\u00e9e)");
-            }
-
-            // Titles: cleaned, series prefix removed, sorted by season
-            List<Video> videos = new ArrayList<>();
-            for (List<Video> block : blocks) {
-                arrangeTitles(block, req, job);
-                videos.addAll(block);
-            }
-            List<String> numbered = YoutubeTitles.numberDuplicates(videos.stream().map(v -> v.title).collect(Collectors.toList()));
-            for (int i = 0; i < videos.size(); i++) {
-                videos.get(i).title = numbered.get(i);
-            }
-            String packTitle = req.title != null ? req.title
-                    : playlists == 1 && singles.isEmpty() ? playlistTitle
-                    : videos.size() == 1 ? videos.get(0).title
-                    : "Mes histoires";
-
-            // 2) Downloads
-            job.step(YoutubePackJob.Step.DOWNLOADING, 0.05);
-            List<Video> downloaded = new ArrayList<>();
-            boolean blocked = false;
-            for (int i = 0; i < videos.size(); i++) {
-                checkCancel(job);
-                Video v = videos.get(i);
-                if (i > 0 && req.pauses && pauseMaxMillis > 0) {
-                    long ms = pauseMinMillis + (pauseMaxMillis > pauseMinMillis
-                            ? ThreadLocalRandom.current().nextLong(pauseMaxMillis - pauseMinMillis + 1) : 0);
-                    job.item(i + 1, videos.size(), v.title);
-                    job.log("Pause de " + Math.round(ms / 1000.0) + " s (YouTube bloque les rafales de t\u00e9l\u00e9chargements)");
-                    sleeper.pause(ms, job::isCancelRequested);
-                    checkCancel(job);
-                }
-                job.item(i + 1, videos.size(), v.title);
-                job.log("[" + (i + 1) + "/" + videos.size() + "] t\u00e9l\u00e9chargement : " + v.title);
-                int index = i;
-                try {
-                    download(t, v, work.resolve("v" + i), job,
-                            frac -> job.progress(0.05 + 0.6 * (index + frac) / videos.size()));
-                    downloaded.add(v);
-                } catch (BlockedException e) {
-                    blocked = true;
-                    job.warn("YouTube bloque les t\u00e9l\u00e9chargements (\u00ab confirmez que vous n'\u00eates pas un robot \u00bb) : "
-                            + "arr\u00eat, le pack est cr\u00e9\u00e9 avec les vid\u00e9os d\u00e9j\u00e0 r\u00e9cup\u00e9r\u00e9es. R\u00e9essayez dans quelques heures.");
-                    break;
-                } catch (IOException e) {
-                    job.warn("\u00e9chec du t\u00e9l\u00e9chargement, vid\u00e9o ignor\u00e9e : " + v.title + " (" + describe(e) + ")");
-                }
-                job.progress(0.05 + 0.6 * (i + 1) / videos.size());
-            }
-            if (downloaded.isEmpty()) {
-                throw blocked
-                        ? new YoutubePackException(YoutubePackException.Code.BLOCKED,
-                        "YouTube bloque les t\u00e9l\u00e9chargements (\u00ab confirmez que vous n'\u00eates pas un robot \u00bb) : r\u00e9essayez dans quelques heures")
-                        : new YoutubePackException(YoutubePackException.Code.NOTHING_DOWNLOADED, "aucune vid\u00e9o n'a pu \u00eatre t\u00e9l\u00e9charg\u00e9e");
-            }
-
-            // 3) Cuts and conversion
-            job.step(YoutubePackJob.Step.CONVERTING, 0.65);
-            List<Video> converted = new ArrayList<>();
-            for (int i = 0; i < downloaded.size(); i++) {
-                checkCancel(job);
-                Video v = downloaded.get(i);
-                job.item(i + 1, downloaded.size(), v.title);
-                List<double[]> keep = req.sponsorBlock ? keptIntervals(v, job) : List.of();
-                Path out = work.resolve("c" + i + ".mp3");
-                try {
-                    convert(t, v.audio, out, keep, req.bitrate, job);
-                    v.converted = out;
-                    converted.add(v);
-                    job.log("  [" + (i + 1) + "/" + downloaded.size() + "] converti : " + v.title);
-                } catch (IOException e) {
-                    job.warn("conversion impossible, vid\u00e9o ignor\u00e9e : " + v.title + " (" + describe(e) + ")");
-                }
-                job.progress(0.65 + 0.2 * (i + 1) / downloaded.size());
-            }
-            keepReadableSizes(converted, job);
-            if (converted.isEmpty()) {
-                throw new YoutubePackException(YoutubePackException.Code.FAILED, "aucune histoire n'a pu \u00eatre convertie");
-            }
-
-            // 4) Voices, images, archive
-            job.step(YoutubePackJob.Step.VOICES, 0.85);
-            List<YoutubePackBuilder.Story> stories = new ArrayList<>();
-            for (Video v : converted) {
-                stories.add(new YoutubePackBuilder.Story(v.title, "yt:" + v.id, v.group, v.converted, thumbnail(v.thumbnail)));
-            }
-            int expectedVoices = stories.size() + 1 + (int) converted.stream().map(v -> v.group).distinct().count();
-            Map<String, byte[]> spoken = new HashMap<>();
-            int[] done = {0};
-            int[] voiceFailures = {0};
-            YoutubePackBuilder.Settings settings = new YoutubePackBuilder.Settings(packTitle, req.description,
-                    packId(req), req.menuSize, req.autoplayNext, req.imageStyle);
-            Path packFile = work.resolve("pack.zip");
-            YoutubePackBuilder.Result built = YoutubePackBuilder.build(stories, settings, text -> {
-                checkCancel(job);
-                done[0]++;
-                job.item(Math.min(done[0], expectedVoices), expectedVoices, text);
-                job.progress(0.85 + 0.12 * Math.min(1.0, (double) done[0] / expectedVoices));
-                if (spoken.containsKey(text)) {
-                    return spoken.get(text);
-                }
-                // A voice that keeps failing is not asked again for every title
-                if (voiceFailures[0] >= MAX_VOICE_FAILURES) {
-                    return null;
-                }
-                // Nothing to read aloud (a title made of symbols only): left silent, and not held
-                // against the voice
-                if (!isSpeakable(text)) {
-                    spoken.put(text, null);
-                    return null;
-                }
-                byte[] wave;
-                try {
-                    wave = speaker.speak(spokenText(text), req.engine, req.voice);
-                    voiceFailures[0] = 0;
-                } catch (TitleVoiceException e) {
-                    // A text the voice service refuses says nothing about the voice itself
-                    if (e.getCode() != TitleVoiceException.Code.INVALID_REQUEST) {
-                        voiceFailures[0]++;
-                    }
-                    job.warn("voix indisponible (" + e.getMessage() + ") : titre sans voix"
-                            + (voiceFailures[0] >= MAX_VOICE_FAILURES ? " ; les titres suivants restent sans voix" : ""));
-                    wave = null;
-                }
-                checkCancel(job);
-                spoken.put(text, wave);
-                return wave;
-            }, packFile);
-            if (built.silentTitles > 0) {
-                job.warn(built.silentTitles + " titre(s) sans voix : silencieux sur la Lunii. Vous pouvez les g\u00e9n\u00e9rer dans l'\u00e9diteur.");
-            }
-
-            job.step(YoutubePackJob.Step.WRITING, 0.97);
-            checkCancel(job);
-            String name = libraryName(packTitle);
-            if (!library.add(name, packFile)) {
-                throw new YoutubePackException(YoutubePackException.Code.FAILED, "le pack n'a pas pu \u00eatre ajout\u00e9 \u00e0 la biblioth\u00e8que");
-            }
-            job.log("Pack ajout\u00e9 \u00e0 la biblioth\u00e8que : " + name + " (" + built.stories + " histoire(s))");
-            result = new JsonObject()
-                    .put("path", name)
-                    .put("uuid", built.uuid)
-                    .put("title", packTitle)
-                    .put("stories", built.stories)
-                    .put("skipped", videos.size() - built.stories)
-                    .put("silentTitles", built.silentTitles)
-                    .put("blocked", blocked);
         } catch (YoutubePackException e) {
             failure = e;
         } catch (InterruptedException e) {
@@ -777,6 +559,466 @@ public class YoutubePackService {
                 job.fail(failure != null ? failure
                         : new YoutubePackException(YoutubePackException.Code.FAILED, "cr\u00e9ation interrompue"));
             }
+        }
+    }
+
+    /** What the links hold, filtered and titled: the videos of the pack, and its title. */
+    static final class Analysis {
+        final List<Video> videos;
+        final String title;
+
+        Analysis(List<Video> videos, String title) {
+            this.videos = videos;
+            this.title = title;
+        }
+
+        /** The preview the dialog shows: each video with its title, sub-menu and duration. */
+        JsonObject toJson() {
+            JsonArray list = new JsonArray();
+            for (Video v : videos) {
+                list.add(new JsonObject()
+                        .put("id", v.id)
+                        .put("title", v.title)
+                        .put("raw", v.raw)
+                        .put("group", v.group)
+                        .put("duration", v.duration));
+            }
+            return new JsonObject().put("kind", "preview").put("title", title).put("videos", list);
+        }
+    }
+
+    Analysis analyse(Tools t, YoutubePackRequest req, YoutubePackJob job) throws IOException, InterruptedException {
+        List<List<Video>> blocks = new ArrayList<>();
+        String playlistTitle = null;
+        int playlists = 0;
+        List<Video> singles = new ArrayList<>();
+        for (int k = 0; k < req.urls.size(); k++) {
+            checkCancel(job);
+            String url = req.urls.get(k);
+            job.item(k + 1, req.urls.size(), url);
+            job.log("Analyse de " + url);
+            JsonObject info;
+            try {
+                info = metadata(t, url, job);
+            } catch (IOException e) {
+                // A link that does not answer in time (or yt-dlp that cannot start) costs this
+                // link only, not the creation
+                job.warn("lien ignor\u00e9, yt-dlp n'a pas pu le lire : " + url + " (" + describe(e) + ")");
+                continue;
+            }
+            if (info == null) {
+                continue;
+            }
+            JsonArray entries = info.getJsonArray("entries");
+            if (entries != null) {
+                playlists++;
+                String group = Optional.ofNullable(info.getString("title")).orElse("Playlist");
+                playlistTitle = group;
+                List<Video> block = new ArrayList<>();
+                int others = 0;
+                for (Object o : entries) {
+                    if (o instanceof JsonObject && isVideoEntry((JsonObject) o)) {
+                        block.add(video((JsonObject) o, group));
+                    } else {
+                        others++;
+                    }
+                }
+                if (block.isEmpty() && others > 0) {
+                    // A channel page lists its tabs (Videos, Shorts\u2026), not videos
+                    job.warn("lien non pris en charge (cha\u00eene ou onglet) : " + url
+                            + ". Collez le lien d'une playlist ou de vid\u00e9os.");
+                    continue;
+                }
+                job.log("  playlist \u00ab " + group + " \u00bb : " + block.size() + " vid\u00e9o(s)");
+                blocks.add(block);
+            } else if (info.getString("id") != null) {
+                Video v = video(info, null);
+                job.log("  vid\u00e9o \u00ab " + v.raw + " \u00bb" + (v.duration > 0 ? " (" + hms(v.duration) + ")" : ""));
+                singles.add(v);
+            }
+        }
+        if (!singles.isEmpty()) {
+            blocks.add(singles);
+        }
+
+        // Duration bounds, duplicates, count limit
+        Set<String> seen = new LinkedHashSet<>();
+        int total = 0;
+        for (List<Video> block : blocks) {
+            block.removeIf(v -> {
+                if (req.minDuration > 0 && v.duration > 0 && v.duration < req.minDuration) {
+                    job.log("  - ignor\u00e9e, trop courte (" + hms(v.duration) + ") : " + v.raw);
+                    return true;
+                }
+                if (req.maxDuration > 0 && v.duration > req.maxDuration) {
+                    job.log("  - ignor\u00e9e, trop longue (" + hms(v.duration) + ") : " + v.raw);
+                    return true;
+                }
+                return !seen.add(v.id);
+            });
+        }
+        for (List<Video> block : blocks) {
+            if (total + block.size() > req.maxVideos) {
+                int keep = Math.max(0, req.maxVideos - total);
+                job.warn((block.size() - keep) + " vid\u00e9o(s) laiss\u00e9e(s) de c\u00f4t\u00e9 : au plus " + req.maxVideos + " par pack");
+                block.subList(keep, block.size()).clear();
+            }
+            total += block.size();
+        }
+        blocks.removeIf(List::isEmpty);
+        if (total == 0) {
+            throw new YoutubePackException(YoutubePackException.Code.NOTHING_DOWNLOADED,
+                    "aucune vid\u00e9o \u00e0 t\u00e9l\u00e9charger (lien invalide, vid\u00e9o priv\u00e9e ou filtr\u00e9e par la dur\u00e9e)");
+        }
+
+        // Titles: cleaned, series prefix removed, sorted by season
+        List<Video> videos = new ArrayList<>();
+        for (List<Video> block : blocks) {
+            arrangeTitles(block, req, job);
+            videos.addAll(block);
+        }
+        List<String> numbered = YoutubeTitles.numberDuplicates(videos.stream().map(v -> v.title).collect(Collectors.toList()));
+        for (int i = 0; i < videos.size(); i++) {
+            videos.get(i).title = numbered.get(i);
+        }
+        String packTitle = req.title != null ? req.title
+                : playlists == 1 && singles.isEmpty() ? playlistTitle
+                : videos.size() == 1 ? videos.get(0).title
+                : "Mes histoires";
+        return new Analysis(videos, packTitle);
+    }
+
+    /** The videos kept in the preview, with the titles and sub-menus given there. */
+    static Analysis chosen(YoutubePackRequest req, YoutubePackJob job) {
+        List<Video> videos = new ArrayList<>();
+        for (YoutubePackRequest.Chosen c : req.videos) {
+            Video v = new Video(c.id, c.title, null, c.duration, c.group);
+            videos.add(v);
+        }
+        List<String> numbered = YoutubeTitles.numberDuplicates(videos.stream().map(v -> v.title).collect(Collectors.toList()));
+        for (int i = 0; i < videos.size(); i++) {
+            videos.get(i).title = numbered.get(i);
+        }
+        job.log(videos.size() + " vid\u00e9o(s) choisie(s) dans l'aper\u00e7u");
+        String packTitle = req.title != null ? req.title
+                : videos.size() == 1 ? videos.get(0).title
+                : "Mes histoires";
+        return new Analysis(videos, packTitle);
+    }
+
+    /** Downloads, converts, voices and adds the pack to the library: its description. */
+    private JsonObject create(YoutubePackJob job, YoutubePackRequest req, Tools t, Path work, List<Video> videos, String packTitle)
+            throws IOException, InterruptedException {
+        // The pack being updated: the stories it already has are taken from it
+        Previous previous = req.replace != null ? previous(req.replace) : null;
+        int reused = 0;
+        if (previous != null) {
+            job.log("Mise \u00e0 jour de " + req.replace + " (version " + previous.version + ")");
+            for (int i = 0; i < videos.size(); i++) {
+                if (previous.reuse(videos.get(i), work.resolve("r" + i))) {
+                    reused++;
+                }
+            }
+            job.log(reused + " histoire(s) reprise(s) du pack, " + (videos.size() - reused) + " \u00e0 t\u00e9l\u00e9charger");
+        }
+
+        // 2) Downloads
+        job.step(YoutubePackJob.Step.DOWNLOADING, 0.05);
+        List<Video> downloaded = new ArrayList<>();
+        boolean blocked = false;
+        int fetched = 0;
+        for (int i = 0; i < videos.size(); i++) {
+            checkCancel(job);
+            Video v = videos.get(i);
+            if (v.reused) {
+                continue;
+            }
+            if (fetched++ > 0 && req.pauses && pauseMaxMillis > 0) {
+                long ms = pauseMinMillis + (pauseMaxMillis > pauseMinMillis
+                        ? ThreadLocalRandom.current().nextLong(pauseMaxMillis - pauseMinMillis + 1) : 0);
+                job.item(i + 1, videos.size(), v.title);
+                job.log("Pause de " + Math.round(ms / 1000.0) + " s (YouTube bloque les rafales de t\u00e9l\u00e9chargements)");
+                sleeper.pause(ms, job::isCancelRequested);
+                checkCancel(job);
+            }
+            job.item(i + 1, videos.size(), v.title);
+            job.log("[" + (i + 1) + "/" + videos.size() + "] t\u00e9l\u00e9chargement : " + v.title);
+            int index = i;
+            try {
+                download(t, v, work.resolve("v" + i), job,
+                        frac -> job.progress(0.05 + 0.6 * (index + frac) / videos.size()));
+                downloaded.add(v);
+            } catch (BlockedException e) {
+                blocked = true;
+                job.warn("YouTube bloque les t\u00e9l\u00e9chargements (\u00ab confirmez que vous n'\u00eates pas un robot \u00bb) : "
+                        + "arr\u00eat, le pack est cr\u00e9\u00e9 avec les vid\u00e9os d\u00e9j\u00e0 r\u00e9cup\u00e9r\u00e9es. R\u00e9essayez dans quelques heures.");
+                break;
+            } catch (IOException e) {
+                job.warn("\u00e9chec du t\u00e9l\u00e9chargement, vid\u00e9o ignor\u00e9e : " + v.title + " (" + describe(e) + ")");
+            }
+            job.progress(0.05 + 0.6 * (i + 1) / videos.size());
+        }
+        if (downloaded.isEmpty() && reused == 0) {
+            throw blocked
+                    ? new YoutubePackException(YoutubePackException.Code.BLOCKED,
+                    "YouTube bloque les t\u00e9l\u00e9chargements (\u00ab confirmez que vous n'\u00eates pas un robot \u00bb) : r\u00e9essayez dans quelques heures")
+                    : new YoutubePackException(YoutubePackException.Code.NOTHING_DOWNLOADED, "aucune vid\u00e9o n'a pu \u00eatre t\u00e9l\u00e9charg\u00e9e");
+        }
+
+        // 3) Cuts and conversion
+        job.step(YoutubePackJob.Step.CONVERTING, 0.65);
+        List<Video> converted = new ArrayList<>();
+        for (int i = 0; i < downloaded.size(); i++) {
+            checkCancel(job);
+            Video v = downloaded.get(i);
+            job.item(i + 1, downloaded.size(), v.title);
+            List<double[]> keep = req.sponsorBlock ? keptIntervals(v, job) : List.of();
+            Path out = work.resolve("c" + i + ".mp3");
+            try {
+                convert(t, v.audio, out, keep, req.bitrate, job);
+                v.converted = out;
+                converted.add(v);
+                job.log("  [" + (i + 1) + "/" + downloaded.size() + "] converti : " + v.title);
+            } catch (IOException e) {
+                job.warn("conversion impossible, vid\u00e9o ignor\u00e9e : " + v.title + " (" + describe(e) + ")");
+            }
+            job.progress(0.65 + 0.2 * (i + 1) / downloaded.size());
+        }
+        // In the order chosen, the stories taken from the pack among them
+        converted = videos.stream().filter(v -> v.converted != null).collect(Collectors.toCollection(ArrayList::new));
+        keepReadableSizes(converted, job);
+        if (converted.isEmpty()) {
+            throw new YoutubePackException(YoutubePackException.Code.FAILED, "aucune histoire n'a pu \u00eatre convertie");
+        }
+
+        // 4) Voices, images, archive
+        job.step(YoutubePackJob.Step.VOICES, 0.85);
+        List<YoutubePackBuilder.Story> stories = new ArrayList<>();
+        for (Video v : converted) {
+            stories.add(new YoutubePackBuilder.Story(v.title, "yt:" + v.id, v.group, v.converted, thumbnail(v.thumbnail),
+                    v.thumbnail, v.duration));
+        }
+        int expectedVoices = stories.size() + 1 + (int) converted.stream().map(v -> v.group).distinct().count();
+        Map<String, byte[]> spoken = new HashMap<>();
+        int[] done = {0};
+        int[] voiceFailures = {0};
+        String packId = previous != null ? previous.packId : packId(req);
+        YoutubePackBuilder.Settings settings = new YoutubePackBuilder.Settings(packTitle, req.description,
+                packId, req.menuSize, req.autoplayNext, req.imageStyle)
+                .withSource(new JsonObject().put("urls", new JsonArray(new ArrayList<>(req.urls))).put("options", req.optionsJson()),
+                        previous != null ? previous.version + 1 : 1);
+        Path packFile = work.resolve("pack.zip");
+        YoutubePackBuilder.Result built = YoutubePackBuilder.build(stories, settings, text -> {
+            checkCancel(job);
+            done[0]++;
+            job.item(Math.min(done[0], expectedVoices), expectedVoices, text);
+            job.progress(0.85 + 0.12 * Math.min(1.0, (double) done[0] / expectedVoices));
+            if (spoken.containsKey(text)) {
+                return spoken.get(text);
+            }
+            // A voice that keeps failing is not asked again for every title
+            if (voiceFailures[0] >= MAX_VOICE_FAILURES) {
+                return null;
+            }
+            // Nothing to read aloud (a title made of symbols only): left silent, and not held
+            // against the voice
+            if (!isSpeakable(text)) {
+                spoken.put(text, null);
+                return null;
+            }
+            byte[] wave;
+            try {
+                wave = speaker.speak(spokenText(text), req.engine, req.voice);
+                voiceFailures[0] = 0;
+            } catch (TitleVoiceException e) {
+                // A text the voice service refuses says nothing about the voice itself
+                if (e.getCode() != TitleVoiceException.Code.INVALID_REQUEST) {
+                    voiceFailures[0]++;
+                }
+                job.warn("voix indisponible (" + e.getMessage() + ") : titre sans voix"
+                        + (voiceFailures[0] >= MAX_VOICE_FAILURES ? " ; les titres suivants restent sans voix" : ""));
+                wave = null;
+            }
+            checkCancel(job);
+            spoken.put(text, wave);
+            return wave;
+        }, packFile);
+        if (built.silentTitles > 0) {
+            job.warn(built.silentTitles + " titre(s) sans voix : silencieux sur la Lunii. Vous pouvez les g\u00e9n\u00e9rer dans l'\u00e9diteur.");
+        }
+
+        job.step(YoutubePackJob.Step.WRITING, 0.97);
+        checkCancel(job);
+        // An update takes the place of the pack it updates
+        String name = previous != null ? req.replace : libraryName(packTitle);
+        if (!library.add(name, packFile)) {
+            throw new YoutubePackException(YoutubePackException.Code.FAILED, "le pack n'a pas pu \u00eatre ajout\u00e9 \u00e0 la biblioth\u00e8que");
+        }
+        job.log("Pack ajout\u00e9 \u00e0 la biblioth\u00e8que : " + name + " (" + built.stories + " histoire(s))");
+        return new JsonObject()
+                .put("path", name)
+                .put("uuid", built.uuid)
+                .put("title", packTitle)
+                .put("stories", built.stories)
+                .put("skipped", videos.size() - built.stories)
+                .put("silentTitles", built.silentTitles)
+                .put("blocked", blocked)
+                .put("updated", previous != null)
+                .put("reused", reused);
+    }
+
+    // -- updating a pack made from YouTube
+
+    /** The library file of a pack, refused when it is not a plain archive name of the library. */
+    Path libraryPack(String name) {
+        Path dir = library.directory();
+        if (dir == null || name == null || !name.toLowerCase(Locale.ROOT).endsWith(".zip")
+                || name.contains("/") || name.contains("\\") || name.equals("..") || name.startsWith(".")) {
+            throw new YoutubePackException(YoutubePackException.Code.INVALID_REQUEST, "Nom de pack invalide : " + name);
+        }
+        Path p = dir.resolve(name).normalize();
+        if (!p.getParent().equals(dir.normalize()) || !Files.isRegularFile(p)) {
+            throw new YoutubePackException(YoutubePackException.Code.NOT_FOUND, "Pack introuvable dans la biblioth\u00e8que : " + name);
+        }
+        return p;
+    }
+
+    private static final int MAX_SOURCE_BYTES = 4 * 1024 * 1024;
+
+    private static byte[] entry(java.util.zip.ZipFile zip, String name, int max) throws IOException {
+        java.util.zip.ZipEntry e = zip.getEntry(name);
+        if (e == null) {
+            return null;
+        }
+        try (InputStream in = zip.getInputStream(e)) {
+            byte[] bytes = in.readNBytes(max + 1);
+            if (bytes.length > max) {
+                throw new IOException("entr\u00e9e trop grande : " + name);
+            }
+            return bytes;
+        }
+    }
+
+    /**
+     * What a pack made from YouTube was made from: its links, settings, title, description and
+     * videos ({@code id, title, group, duration}), plus its {@code path} and {@code version}.
+     */
+    public JsonObject source(String name) {
+        Path pack = libraryPack(name);
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(pack.toFile(), StandardCharsets.UTF_8)) {
+            byte[] raw = entry(zip, YoutubePackBuilder.SOURCE_ENTRY, MAX_SOURCE_BYTES);
+            if (raw == null) {
+                throw new YoutubePackException(YoutubePackException.Code.NOT_FOUND,
+                        "Ce pack n'a pas \u00e9t\u00e9 cr\u00e9\u00e9 depuis YouTube par cette version de STUdio : recr\u00e9ez-le pour pouvoir le modifier");
+            }
+            JsonObject source = new JsonObject(new String(raw, StandardCharsets.UTF_8));
+            byte[] story = entry(zip, "story.json", 64 * 1024 * 1024);
+            int version = 1;
+            if (story != null) {
+                Object v = new JsonObject(new String(story, StandardCharsets.UTF_8)).getValue("version");
+                version = v instanceof Number ? ((Number) v).intValue() : 1;
+            }
+            JsonArray videos = new JsonArray();
+            for (Object o : Optional.ofNullable(source.getJsonArray("videos")).orElse(new JsonArray())) {
+                if (o instanceof JsonObject) {
+                    JsonObject v = (JsonObject) o;
+                    videos.add(new JsonObject().put("id", v.getString("id")).put("title", v.getString("title"))
+                            .put("group", v.getString("group")).put("duration", v.getValue("duration")));
+                }
+            }
+            return new JsonObject()
+                    .put("path", pack.getFileName().toString())
+                    .put("version", version)
+                    .put("title", source.getString("title"))
+                    .put("description", source.getString("description"))
+                    .put("urls", Optional.ofNullable(source.getJsonArray("urls")).orElse(new JsonArray()))
+                    .put("options", Optional.ofNullable(source.getJsonObject("options")).orElse(new JsonObject()))
+                    .put("videos", videos);
+        } catch (IOException | DecodeException | ClassCastException e) {
+            throw new YoutubePackException(YoutubePackException.Code.FAILED, "Pack illisible : " + name + " (" + describe(e) + ")");
+        }
+    }
+
+    /** The pack being updated: its identity, and where the audio of each of its videos is. */
+    final class Previous {
+        final Path file;
+        final String packId;
+        final int version;
+        final Map<String, JsonObject> videos = new HashMap<>();
+
+        Previous(Path file, String packId, int version) {
+            this.file = file;
+            this.packId = packId;
+            this.version = version;
+        }
+
+        /** Takes the video's audio (and thumbnail) from the pack, when it has them. */
+        boolean reuse(Video v, Path dir) throws IOException {
+            JsonObject known = videos.get(v.id);
+            if (known == null || known.getString("audio") == null) {
+                return false;
+            }
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(file.toFile(), StandardCharsets.UTF_8)) {
+                java.util.zip.ZipEntry audio = zip.getEntry(known.getString("audio"));
+                if (audio == null) {
+                    return false;
+                }
+                Files.createDirectories(dir);
+                Path mp3 = dir.resolve("audio.mp3");
+                try (InputStream in = zip.getInputStream(audio)) {
+                    Files.copy(in, mp3, StandardCopyOption.REPLACE_EXISTING);
+                }
+                String thumb = known.getString("thumbnail");
+                java.util.zip.ZipEntry image = thumb == null ? null : zip.getEntry(thumb);
+                if (image != null) {
+                    Path jpg = dir.resolve("thumbnail.jpg");
+                    try (InputStream in = zip.getInputStream(image)) {
+                        Files.copy(in, jpg, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    v.thumbnail = jpg;
+                }
+                v.converted = mp3;
+                v.reused = true;
+                return true;
+            }
+        }
+    }
+
+    Previous previous(String name) throws IOException {
+        Path pack = libraryPack(name);
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(pack.toFile(), StandardCharsets.UTF_8)) {
+            byte[] raw = entry(zip, YoutubePackBuilder.SOURCE_ENTRY, MAX_SOURCE_BYTES);
+            if (raw == null) {
+                throw new YoutubePackException(YoutubePackException.Code.INVALID_REQUEST,
+                        "Ce pack n'a pas \u00e9t\u00e9 cr\u00e9\u00e9 depuis YouTube : il ne peut pas \u00eatre mis \u00e0 jour ainsi");
+            }
+            JsonObject source;
+            try {
+                source = new JsonObject(new String(raw, StandardCharsets.UTF_8));
+            } catch (DecodeException e) {
+                throw new YoutubePackException(YoutubePackException.Code.FAILED, "Pack illisible : " + name);
+            }
+            byte[] story = entry(zip, "story.json", 64 * 1024 * 1024);
+            int version = 1;
+            if (story != null) {
+                try {
+                    Object v = new JsonObject(new String(story, StandardCharsets.UTF_8)).getValue("version");
+                    version = v instanceof Number ? ((Number) v).intValue() : 1;
+                } catch (DecodeException e) {
+                    version = 1;
+                }
+            }
+            String packId = source.getString("packId");
+            if (packId == null || packId.isBlank()) {
+                throw new YoutubePackException(YoutubePackException.Code.FAILED, "Pack illisible : " + name + " (identifiant manquant)");
+            }
+            Previous p = new Previous(pack, packId, version);
+            for (Object o : Optional.ofNullable(source.getJsonArray("videos")).orElse(new JsonArray())) {
+                if (o instanceof JsonObject && ((JsonObject) o).getString("id") != null) {
+                    p.videos.put(((JsonObject) o).getString("id"), (JsonObject) o);
+                }
+            }
+            return p;
         }
     }
 

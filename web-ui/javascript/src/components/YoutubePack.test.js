@@ -16,7 +16,9 @@ import {act} from 'react-dom/test-utils';
 import {toast} from 'react-toastify';
 
 import {YoutubePack, MAX_POLL_FAILURES} from './YoutubePack';
-import {fetchYoutubeTools, fetchYoutubeJob, fetchCurrentYoutubeJob} from '../services/youtube';
+import {fetchYoutubeTools, fetchYoutubeJob, fetchCurrentYoutubeJob, startYoutubePack, fetchYoutubeSource} from '../services/youtube';
+import {requestYoutubeEdit} from '../utils/youtube';
+import {speakTitle} from '../utils/titleAssets';
 
 jest.mock('react-toastify', () => ({toast: {success: jest.fn(), error: jest.fn(), info: jest.fn(), warning: jest.fn()}}));
 jest.mock('../actions', () => ({actionRefreshLibrary: () => ({type: 'TEST'})}));
@@ -25,7 +27,12 @@ jest.mock('../services/youtube', () => ({
     startYoutubePack: jest.fn(),
     fetchYoutubeJob: jest.fn(),
     fetchCurrentYoutubeJob: jest.fn(),
-    cancelYoutubePack: jest.fn()
+    cancelYoutubePack: jest.fn(),
+    fetchYoutubeSource: jest.fn()
+}));
+jest.mock('../utils/titleAssets', () => ({
+    ...jest.requireActual('../utils/titleAssets'),
+    speakTitle: jest.fn()
 }));
 
 const t = (key, values) => (values && values.defaultValue !== undefined && !KNOWN.includes(key))
@@ -50,6 +57,9 @@ beforeEach(() => {
     fetchYoutubeTools.mockReset();
     fetchYoutubeJob.mockReset();
     fetchCurrentYoutubeJob.mockReset();
+    startYoutubePack.mockReset();
+    fetchYoutubeSource.mockReset();
+    speakTitle.mockReset();
 });
 
 afterEach(() => {
@@ -220,5 +230,137 @@ describe('YouTube button', () => {
             .toContain('youtubePack.errors.BUSY');
         expect(component().errorOf(Object.assign(new Error('lien invalide'), {code: 'INVALID_REQUEST'})))
             .toBe('lien invalide');
+    });
+
+    it('shows the stories found before making the pack, with titles to correct and to listen to', async () => {
+        fetchCurrentYoutubeJob.mockResolvedValue(null);
+        fetchYoutubeTools.mockResolvedValue({ready: true, jsRuntime: true, voices: ['fr-FR-DeniseNeural'], maxLinks: 20});
+        const {component} = await mount();
+        act(() => { container.querySelector('.youtube-pack-button').click(); });
+        await flush();
+        const type = (element, value) => act(() => {
+            const proto = element.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+            Object.getOwnPropertyDescriptor(proto, 'value').set.call(element, value);
+            element.dispatchEvent(new Event('input', {bubbles: true}));
+        });
+        type(document.getElementById('youtube-pack-links'), 'https://youtu.be/aaaaaaaaaa1');
+        const button = (label) => Array.from(document.querySelectorAll('.modal-footer button')).find(b => b.textContent.startsWith(label));
+
+        // 1) The links are read only: nothing is made yet
+        startYoutubePack.mockResolvedValue({id: 'p1', kind: 'PREVIEW', state: 'RUNNING', step: 'ANALYSING', progress: 0, log: []});
+        act(() => { button('youtubePack.preview.analyse').click(); });
+        await flush();
+        expect(startYoutubePack.mock.calls[0][0]).toMatchObject({urls: ['https://youtu.be/aaaaaaaaaa1'], analyseOnly: true});
+        fetchYoutubeJob.mockResolvedValue({id: 'p1', kind: 'PREVIEW', state: 'DONE', step: 'FINISHED', progress: 1, log: [],
+            result: {kind: 'preview', title: 'Les Dalton', videos: [
+                {id: 'aaaaaaaaaa1', title: 'Le magot', raw: 'Les Dalton - Le magot [HD]', group: null, duration: 610},
+                {id: 'aaaaaaaaaa2', title: 'Le toutou', raw: 'Les Dalton - Le toutou', group: null, duration: 65}
+            ]}});
+        await tick();
+        // A preview is not a creation to announce after a reload
+        expect(window.sessionStorage.getItem('studio.youtubePack.pending')).toBeNull();
+
+        // 2) The preview: the pack title suggested, each story with its thumbnail and duration
+        expect(document.getElementById('youtube-pack-title').value).toBe('Les Dalton');
+        const rows = () => Array.from(document.querySelectorAll('.youtube-pack-preview-table tbody tr'));
+        expect(rows()).toHaveLength(2);
+        expect(rows()[0].querySelector('img').getAttribute('src')).toBe('https://i.ytimg.com/vi/aaaaaaaaaa1/mqdefault.jpg');
+        expect(rows()[0].querySelector('td.youtube-pack-duration').textContent).toBe('10:10');
+        expect(rows()[0].querySelector('.youtube-pack-raw').textContent).toBe('Les Dalton - Le magot [HD]');
+
+        // A title corrected, then listened to with the voice of the pack
+        type(rows()[0].querySelector('input'), 'Le magot des Dalton');
+        const play = jest.fn().mockResolvedValue(undefined);
+        const savedAudio = window.Audio;
+        window.Audio = jest.fn().mockImplementation(() => ({play, pause: jest.fn()}));
+        speakTitle.mockResolvedValue({dataUrl: 'data:audio/wav;base64,AAAA'});
+        act(() => { rows()[0].querySelector('.youtube-pack-listen').click(); });
+        await flush();
+        expect(speakTitle).toHaveBeenCalledWith('Le magot des Dalton', 'fr-FR-DeniseNeural', '');
+        expect(play).toHaveBeenCalled();
+        expect(component().state.speaking).toBe('aaaaaaaaaa1');
+
+        // The second story left out
+        const remove = Array.from(rows()[1].querySelectorAll('button')).find(b => b.title === 'youtubePack.preview.remove');
+        act(() => { remove.click(); });
+        expect(rows()[1].className).toBe('removed');
+
+        // 3) The pack is made from what the preview kept
+        startYoutubePack.mockResolvedValue(running('j2'));
+        fetchYoutubeJob.mockResolvedValue(running('j2'));
+        act(() => { button('youtubePack.preview.create').click(); });
+        await flush();
+        const body = startYoutubePack.mock.calls[1][0];
+        expect(body.analyseOnly).toBeUndefined();
+        expect(body.title).toBe('Les Dalton');
+        expect(body.videos).toEqual([{id: 'aaaaaaaaaa1', title: 'Le magot des Dalton', duration: 610}]);
+        expect(component().state.job.id).toBe('j2');
+        expect(component().state.speaking).toBeNull();
+        window.Audio = savedAudio;
+    });
+
+    it('updates a pack made from YouTube: its stories, then links added, then the same file', async () => {
+        fetchCurrentYoutubeJob.mockResolvedValue(null);
+        fetchYoutubeTools.mockResolvedValue({ready: true, jsRuntime: true, voices: ['fr-FR-DeniseNeural'], maxLinks: 20});
+        fetchYoutubeSource.mockResolvedValue({path: 'Mes Dalton.zip', version: 2, title: 'Mes Dalton', description: 'Le soir',
+            urls: ['https://www.youtube.com/playlist?list=PL1'], options: {bitrate: 64, imageStyle: 'drawing', sponsorBlock: false},
+            videos: [{id: 'aaaaaaaaaa1', title: 'Le magot', group: null, duration: 600}]});
+        const {component} = await mount();
+        act(() => { requestYoutubeEdit('Mes Dalton.zip'); });
+        await flush();
+        expect(fetchYoutubeSource).toHaveBeenCalledWith('Mes Dalton.zip');
+        expect(component().state.editing).toEqual({path: 'Mes Dalton.zip', version: 2});
+        expect(component().state.form).toMatchObject({title: 'Mes Dalton', description: 'Le soir', bitrate: 64,
+            imageStyle: 'drawing', sponsorBlock: false, links: 'https://www.youtube.com/playlist?list=PL1'});
+        const rows = () => Array.from(document.querySelectorAll('.youtube-pack-preview-table tbody tr'));
+        expect(rows()).toHaveLength(1);
+        expect(document.querySelector('.youtube-pack-editing').textContent).toContain('Mes Dalton.zip');
+
+        // Links added: their stories come after, a video already there is not added twice
+        const more = document.getElementById('youtube-pack-more');
+        act(() => {
+            Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(more, 'https://youtu.be/bbbbbbbbbb1');
+            more.dispatchEvent(new Event('input', {bubbles: true}));
+        });
+        startYoutubePack.mockResolvedValue({id: 'p2', kind: 'PREVIEW', state: 'RUNNING', step: 'ANALYSING', progress: 0, log: []});
+        const add = Array.from(document.querySelectorAll('.youtube-pack-add button'))[0];
+        act(() => { add.click(); });
+        await flush();
+        expect(startYoutubePack.mock.calls[0][0]).toMatchObject({urls: ['https://youtu.be/bbbbbbbbbb1'], analyseOnly: true, bitrate: 64});
+        fetchYoutubeJob.mockResolvedValue({id: 'p2', kind: 'PREVIEW', state: 'DONE', step: 'FINISHED', progress: 1, log: [],
+            result: {kind: 'preview', title: 'X', videos: [
+                {id: 'aaaaaaaaaa1', title: 'Le magot', duration: 600},
+                {id: 'bbbbbbbbbb1', title: 'Le nouveau', duration: 300}
+            ]}});
+        await tick();
+        expect(rows()).toHaveLength(2);
+        expect(rows()[1].querySelector('.youtube-pack-new')).not.toBeNull();
+        expect(rows()[0].querySelector('.youtube-pack-new')).toBeNull();
+        // The pack title is kept, the links are those of the pack and the added ones
+        expect(component().state.form.title).toBe('Mes Dalton');
+        expect(component().state.form.links).toBe('https://www.youtube.com/playlist?list=PL1\nhttps://youtu.be/bbbbbbbbbb1');
+
+        // Updated in place
+        startYoutubePack.mockResolvedValue(running('j3'));
+        fetchYoutubeJob.mockResolvedValue(running('j3'));
+        const update = Array.from(document.querySelectorAll('.modal-footer button')).find(b => b.textContent.startsWith('youtubePack.edit.update'));
+        act(() => { update.click(); });
+        await flush();
+        const body = startYoutubePack.mock.calls[1][0];
+        expect(body.replace).toBe('Mes Dalton.zip');
+        expect(body.urls).toEqual(['https://www.youtube.com/playlist?list=PL1', 'https://youtu.be/bbbbbbbbbb1']);
+        expect(body.videos).toEqual([{id: 'aaaaaaaaaa1', title: 'Le magot', duration: 600}, {id: 'bbbbbbbbbb1', title: 'Le nouveau', duration: 300}]);
+    });
+
+    it('says so when a pack cannot be opened for editing', async () => {
+        fetchCurrentYoutubeJob.mockResolvedValue(null);
+        fetchYoutubeTools.mockResolvedValue({ready: true});
+        fetchYoutubeSource.mockRejectedValue(Object.assign(new Error('pas un pack YouTube'), {code: 'NOT_FOUND'}));
+        const {component} = await mount();
+        act(() => { requestYoutubeEdit('autre.zip'); });
+        await flush();
+        expect(component().state.open).toBe(false);
+        expect(component().state.editing).toBeNull();
+        expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('youtubePack.edit.failed'), expect.anything());
     });
 });

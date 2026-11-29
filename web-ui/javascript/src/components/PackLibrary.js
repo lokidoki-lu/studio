@@ -34,6 +34,7 @@ import {AppContext} from "../AppContext";
 import Modal from "./Modal";
 import LibraryPurge from "./LibraryPurge";
 import YoutubePack from "./YoutubePack";
+import {requestYoutubeEdit} from "../utils/youtube";
 import PackPreview from "./PackPreview";
 import {
     LOCAL_STORAGE_ALLOW_ENRICHED_BINARY_FORMAT
@@ -826,6 +827,9 @@ export class PackLibrary extends React.Component {
                                                         <button className="pack-action" onClick={this.onEditLibraryPack(p)}>
                                                             <span className="glyphicon glyphicon-edit" title={t('library.local.editPack')} />
                                                         </button>
+                                                        {p.youtube && <button className="pack-action" onClick={() => requestYoutubeEdit(p.path)} aria-label={t('youtubePack.edit.button')}>
+                                                            <span className="glyphicon glyphicon-film" title={t('youtubePack.edit.button')} />
+                                                        </button>}
                                                         <button className="pack-action" onClick={this.onConvertLibraryPack(p, 'raw')}>
                                                             <span role="img" aria-label="to raw" title={t('library.local.convertPackToRaw')}>&#10132;&#x1f4e6;</span>
                                                         </button>
