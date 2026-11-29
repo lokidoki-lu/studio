@@ -11,6 +11,11 @@ About this fork
 
 ## Changes in this version (STUdio for Lunii Pack)
 
+**0.4.4** — YouTube import: preview of the stories before the pack is made (titles to correct and
+to listen to, stories to remove, move or add), choice of the cover, a video opened from a playlist
+brings the whole playlist, and a pack made from YouTube can be edited and updated from the library
+(only the new videos are downloaded; the pack keeps its identity, version + 1).
+
 **0.4.3** — the repository moves to [lokidoki-lu/studio](https://github.com/lokidoki-lu/studio):
 STUdio checks it for updates, "Report an issue" opens an issue there, and releases are published there.
 
