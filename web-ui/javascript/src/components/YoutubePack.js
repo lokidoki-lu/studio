@@ -379,10 +379,14 @@ export class YoutubePack extends React.Component {
                     return;
                 }
                 console.error('failed to start the YouTube pack creation', e);
+                // Refused: the links were not added, whatever job is followed next
+                this.merging = false;
                 this.setState({starting: false, startError: this.errorOf(e)});
                 if (e && e.code === 'TOOLS_MISSING') {
                     this.checkTools(true);
-                } else if (e && e.code === 'BUSY') {
+                } else if (e && e.code === 'BUSY' && !this.state.preview) {
+                    // Another job runs (another tab): followed, unless a preview is being edited,
+                    // which that job's result would replace
                     this.resume();
                 }
             });

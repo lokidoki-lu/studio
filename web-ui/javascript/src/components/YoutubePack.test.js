@@ -363,4 +363,23 @@ describe('YouTube button', () => {
         expect(component().state.editing).toBeNull();
         expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('youtubePack.edit.failed'), expect.anything());
     });
+
+    it('keeps the preview when adding links is refused because another job runs', async () => {
+        fetchCurrentYoutubeJob.mockResolvedValue(null);
+        fetchYoutubeTools.mockResolvedValue({ready: true, maxLinks: 20});
+        fetchYoutubeSource.mockResolvedValue({path: 'Mes Dalton.zip', version: 1, title: 'Mes Dalton', urls: ['PL1'], options: {},
+            videos: [{id: 'aaaaaaaaaa1', title: 'Le magot', duration: 600}]});
+        const {component} = await mount();
+        act(() => { requestYoutubeEdit('Mes Dalton.zip'); });
+        await flush();
+        startYoutubePack.mockRejectedValue(Object.assign(new Error('Un pack est déjà en cours de création'), {code: 'BUSY'}));
+        act(() => { component().setState({moreLinks: 'https://youtu.be/bbbbbbbbbb1'}); });
+        act(() => { component().onAddLinks(); });
+        await flush();
+        expect(component().merging).toBe(false);
+        expect(component().state.preview.videos.map(v => v.id)).toEqual(['aaaaaaaaaa1']);
+        // The other tab's job is not followed: its result would replace the preview being edited
+        expect(fetchCurrentYoutubeJob).toHaveBeenCalledTimes(1);
+        expect(component().state.startError).toContain('youtubePack.errors.BUSY');
+    });
 });
