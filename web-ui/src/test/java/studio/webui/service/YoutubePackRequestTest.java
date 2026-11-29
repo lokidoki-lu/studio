@@ -60,6 +60,19 @@ class YoutubePackRequestTest {
     }
 
     @Test
+    void aVideoOpenedFromAPlaylistBringsTheWholePlaylist() {
+        String playlist = "https://www.youtube.com/playlist?list=PLm8ULHuq8W1IHm8Di3wbPH5LOQzcqU-qa";
+        YoutubePackRequest r = YoutubePackRequest.fromJson(new JsonObject().put("urls",
+                "https://www.youtube.com/watch?v=ojJKxiTChZU&list=PLm8ULHuq8W1IHm8Di3wbPH5LOQzcqU-qa\n"
+                        + "https://youtu.be/ojJKxiTChZU?list=PLm8ULHuq8W1IHm8Di3wbPH5LOQzcqU-qa&index=3\n"
+                        + "https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk&start_radio=1\n"
+                        + "https://www.youtube.com/watch?v=bcdefghijkl&list=WL"));
+        assertEquals(List.of(playlist,
+                "https://www.youtube.com/watch?v=abcdefghijk&list=RDabcdefghijk&start_radio=1",
+                "https://www.youtube.com/watch?v=bcdefghijkl&list=WL"), r.urls);
+    }
+
+    @Test
     void refusals() {
         assertEquals(YoutubePackException.Code.INVALID_REQUEST, refusal(null));
         assertEquals(YoutubePackException.Code.INVALID_REQUEST, refusal(new JsonObject().put("urls", "")));

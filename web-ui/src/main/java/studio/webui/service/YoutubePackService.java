@@ -802,11 +802,39 @@ public class YoutubePackService {
         Map<String, byte[]> spoken = new HashMap<>();
         int[] done = {0};
         int[] voiceFailures = {0};
+        // The cover chosen in the preview
+        BufferedImage coverPicture = null;
+        byte[] coverFile = null;
+        JsonObject coverSource = null;
+        if (req.coverVideo != null) {
+            Video cv = converted.stream().filter(v -> v.id.equals(req.coverVideo)).findFirst().orElse(null);
+            coverPicture = cv == null ? null : thumbnail(cv.thumbnail);
+            if (coverPicture != null) {
+                coverSource = new JsonObject().put("video", req.coverVideo);
+            } else {
+                job.warn("miniature introuvable pour la couverture : mosa\u00efque \u00e0 la place");
+            }
+        } else if (req.coverImage != null) {
+            BufferedImage img;
+            try {
+                img = ImageIO.read(new java.io.ByteArrayInputStream(req.coverImage));
+            } catch (IOException | RuntimeException e) {
+                img = null;
+            }
+            if (img != null) {
+                coverPicture = YoutubePackBuilder.fit(img, YoutubePackBuilder.WIDTH, YoutubePackBuilder.HEIGHT);
+                coverFile = req.coverImage;
+            } else {
+                job.warn("image de couverture illisible : mosa\u00efque \u00e0 la place");
+            }
+        }
         String packId = previous != null ? previous.packId : packId(req);
         YoutubePackBuilder.Settings settings = new YoutubePackBuilder.Settings(packTitle, req.description,
                 packId, req.menuSize, req.autoplayNext, req.imageStyle)
-                .withSource(new JsonObject().put("urls", new JsonArray(new ArrayList<>(req.urls))).put("options", req.optionsJson()),
-                        previous != null ? previous.version + 1 : 1);
+                .withSource(new JsonObject().put("urls", new JsonArray(new ArrayList<>(req.urls))).put("options", req.optionsJson())
+                                .put("cover", coverSource),
+                        previous != null ? previous.version + 1 : 1)
+                .withCover(coverPicture, coverFile, req.coverImageType);
         Path packFile = work.resolve("pack.zip");
         YoutubePackBuilder.Result built = YoutubePackBuilder.build(stories, settings, text -> {
             checkCancel(job);
@@ -926,9 +954,21 @@ public class YoutubePackService {
                             .put("group", v.getString("group")).put("duration", v.getValue("duration")));
                 }
             }
+            JsonObject cover = null;
+            JsonObject kept = source.getJsonObject("cover");
+            if (kept != null && kept.getString("video") != null) {
+                cover = new JsonObject().put("video", kept.getString("video"));
+            } else if (kept != null && kept.getString("image") != null) {
+                byte[] picture = entry(zip, kept.getString("image"), YoutubePackRequest.MAX_COVER_BYTES);
+                if (picture != null) {
+                    String type = kept.getString("image").endsWith(".png") ? "png" : "jpeg";
+                    cover = new JsonObject().put("image", "data:image/" + type + ";base64," + java.util.Base64.getEncoder().encodeToString(picture));
+                }
+            }
             return new JsonObject()
                     .put("path", pack.getFileName().toString())
                     .put("version", version)
+                    .put("cover", cover)
                     .put("title", source.getString("title"))
                     .put("description", source.getString("description"))
                     .put("urls", Optional.ofNullable(source.getJsonArray("urls")).orElse(new JsonArray()))

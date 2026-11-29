@@ -12,7 +12,7 @@ import {toast} from "react-toastify";
 import {actionRefreshLibrary} from "../actions";
 import {fetchYoutubeTools, startYoutubePack, fetchYoutubeJob, fetchCurrentYoutubeJob, cancelYoutubePack, fetchYoutubeSource} from "../services/youtube";
 import {BITRATES, IMAGE_STYLES, imageStyleSampleUrl, setImageStyle, defaultForm, formProblem, buildPreviewRequest, buildPackRequest,
-    previewFromResult, keptVideos, previewProblem, thumbnailUrl, formatDuration, isPreviewJob, isRunning, progressPercent, lastLines,
+    previewFromResult, keptVideos, previewProblem, coverOf, MAX_COVER_BYTES, thumbnailUrl, formatDuration, isPreviewJob, isRunning, progressPercent, lastLines,
     EDIT_EVENT, formFromSource, previewFromSource, mergePreview, appendLinks, parseLinks,
     errorText, pendingJobId, setPendingJobId} from "../utils/youtube";
 import Modal from "./Modal";
@@ -443,6 +443,64 @@ export class YoutubePack extends React.Component {
 
     onVideoTitle = (index) => (event) => this.updateVideo(index, {title: event.target.value});
 
+    // The cover: "auto" (mosaic), "video:<id>", or "image" (a picture of the computer, asked for)
+    onCover = (event) => {
+        const value = event.target.value;
+        if (value === 'image') {
+            if (this.coverInput) {
+                this.coverInput.value = '';
+                this.coverInput.click();
+            }
+            return;
+        }
+        const cover = value.startsWith('video:') ? {video: value.substring('video:'.length)} : null;
+        this.setState(state => ({preview: {...state.preview, cover}}));
+    };
+
+    onCoverFile = (event) => {
+        const { t } = this.props;
+        const file = event.target.files && event.target.files[0];
+        if (!file) {
+            return;
+        }
+        if (!/^image\/(png|jpeg)$/.test(file.type)) {
+            toast.error(t('youtubePack.cover.badType'));
+            return;
+        }
+        if (file.size > MAX_COVER_BYTES) {
+            toast.error(t('youtubePack.cover.tooLarge', { max: MAX_COVER_BYTES / (1024 * 1024) }));
+            return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+            if (!this.unmounted && this.state.preview) {
+                this.setState(state => ({preview: {...state.preview, cover: {image: String(reader.result)}}}));
+            }
+        };
+        reader.readAsDataURL(file);
+    };
+
+    renderCover() {
+        const { t } = this.props;
+        const { preview } = this.state;
+        const cover = coverOf(preview);
+        const value = !cover ? 'auto' : cover.video ? 'video:' + cover.video : 'image';
+        const picture = !cover ? null : cover.video ? thumbnailUrl(cover.video) : cover.image;
+        return <>
+            <label htmlFor="youtube-pack-cover" title={t('youtubePack.cover.help')}>{t('youtubePack.cover.label')}</label>
+            <div className="youtube-pack-cover">
+                <select id="youtube-pack-cover" value={value} onChange={this.onCover}>
+                    <option value="auto">{t('youtubePack.cover.auto')}</option>
+                    {keptVideos(preview).map(v => <option key={v.id} value={'video:' + v.id}>{t('youtubePack.cover.video', { title: v.title })}</option>)}
+                    <option value="image">{cover && cover.image ? t('youtubePack.cover.imageChosen') : t('youtubePack.cover.image')}</option>
+                </select>
+                {picture && <img src={picture} width={80} height={60} alt={t('youtubePack.cover.preview')} />}
+                <input type="file" accept="image/png,image/jpeg" style={{display: 'none'}} ref={r => { this.coverInput = r; }}
+                       onChange={this.onCoverFile} aria-hidden="true" tabIndex={-1} />
+            </div>
+        </>;
+    }
+
     onToggleVideo = (index) => () => this.updateVideo(index, {keep: this.state.preview.videos[index].keep === false});
 
     onMoveVideo = (index, delta) => () => {
@@ -637,6 +695,7 @@ export class YoutubePack extends React.Component {
                 <select id="youtube-pack-voice" value={form.voice} onChange={this.onField('voice')}>
                     {voices.map(v => <option key={v} value={v}>{voiceLabel(t, v)}</option>)}
                 </select>
+                {this.renderCover()}
             </div>
             <div className="youtube-pack-preview-list">
                 <table className="youtube-pack-preview-table">

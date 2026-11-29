@@ -6,7 +6,7 @@
 
 import {parseLinks, defaultForm, imageStyleSampleUrl, formProblem, buildRequest, isRunning, isFinished, progressPercent, lastLines,
     buildPreviewRequest, previewFromResult, previewProblem, buildPackRequest, formatDuration, isPreviewJob,
-    formFromSource, previewFromSource, mergePreview, appendLinks} from './youtube';
+    formFromSource, previewFromSource, mergePreview, appendLinks, coverOf} from './youtube';
 
 describe('YouTube dialog', () => {
 
@@ -162,5 +162,26 @@ describe('updating a YouTube pack', () => {
         expect(merged.duplicates).toBe(1);
         expect(merged.preview.videos.map(v => [v.id, v.title, !!v.inPack])).toEqual([['aaaaaaaaaa1', 'Un', true], ['bbbbbbbbbb1', 'Deux', false]]);
         expect(appendLinks('a\nb', 'b\nc')).toBe('a\nb\nc');
+    });
+});
+
+describe('cover', () => {
+    const form = {...defaultForm(null), links: 'PL'};
+    const preview = () => previewFromResult({videos: [{id: 'aaaaaaaaaa1', title: 'Un'}, {id: 'bbbbbbbbbb1', title: 'Deux'}]});
+
+    it('sends the thumbnail of a kept story, or the picture chosen', () => {
+        const p = {...preview(), cover: {video: 'bbbbbbbbbb1'}};
+        expect(buildPackRequest(form, p).cover).toEqual({video: 'bbbbbbbbbb1'});
+        p.videos[1].keep = false;
+        expect(coverOf(p)).toBeNull();
+        expect(buildPackRequest(form, p).cover).toBeUndefined();
+        const image = {...preview(), cover: {image: 'data:image/png;base64,AAAA'}};
+        expect(buildPackRequest(form, image).cover).toEqual({image: 'data:image/png;base64,AAAA'});
+        expect(coverOf({...preview(), cover: {image: 'data:text/html;base64,AAAA'}})).toBeNull();
+    });
+
+    it('keeps the cover of the pack being updated', () => {
+        expect(previewFromSource({videos: [{id: 'aaaaaaaaaa1', title: 'Un'}], cover: {video: 'aaaaaaaaaa1'}}).cover).toEqual({video: 'aaaaaaaaaa1'});
+        expect(previewFromSource({videos: []}).cover).toBeNull();
     });
 });

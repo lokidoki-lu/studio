@@ -351,3 +351,23 @@
 .youtube-pack-add textarea {
     flex: 1;
 }
+
+/* The cover chosen in the preview */
+.youtube-pack-cover {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+.youtube-pack-cover select {
+    flex: 1;
+    min-width: 0;
+}
+
+.youtube-pack-cover img {
+    width: 80px;
+    height: 60px;
+    object-fit: cover;
+    border-radius: 4px;
+    flex: none;
+}

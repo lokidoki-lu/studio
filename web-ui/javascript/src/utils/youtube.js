@@ -190,7 +190,29 @@ export function buildPackRequest(form, preview, replace) {
     if (replace) {
         body.replace = replace;
     }
+    const cover = coverOf(preview);
+    if (cover) {
+        body.cover = cover;
+    }
     return body;
+}
+
+// Largest picture accepted for the cover (the backend refuses more)
+export const MAX_COVER_BYTES = 5 * 1024 * 1024;
+
+// The cover the pack will have: {video} for a story still kept, {image} for a picture; null: the mosaic
+export function coverOf(preview) {
+    const cover = preview && preview.cover;
+    if (!cover) {
+        return null;
+    }
+    if (cover.video) {
+        return keptVideos(preview).some(v => v.id === cover.video) ? {video: cover.video} : null;
+    }
+    if (typeof cover.image === 'string' && /^data:image\/(png|jpeg|jpg);base64,/.test(cover.image)) {
+        return {image: cover.image};
+    }
+    return null;
 }
 
 // -- updating a pack made from YouTube
@@ -232,6 +254,7 @@ export function formFromSource(source, tools) {
 export function previewFromSource(source) {
     const preview = previewFromResult({title: source && source.title, videos: source && source.videos});
     preview.videos = preview.videos.map(v => ({...v, inPack: true}));
+    preview.cover = (source && source.cover) || null;
     return preview;
 }
 

@@ -314,8 +314,9 @@ Microsoft).
 
 - `urls`: required, 1 to 20 links (an array, or one string with one link per line). Only YouTube
   hosts (`youtube.com`, `www.`, `m.`, `music.`, `youtu.be`); a bare 11-character video id is
-  accepted. A `watch?v=…&list=…` link is the video alone, a `playlist?list=…` link the whole
-  playlist.
+  accepted. A `playlist?list=…` link is the whole playlist, and so is a video opened from one
+  (`watch?v=…&list=…`, `youtu.be/…?list=…`), taken as `playlist?list=…`; except a mix (`list=RD…`,
+  endless) or a private list (`WL`, `LL`, `UL…`): the video alone.
 - `title`: the pack title (≤ 100); default: the playlist title, the video title, or "Mes histoires".
 - `voice`, `engine`: as for `/api/tts`.
 - `cleanTitles`: Lunii Pack's title clean-up (emojis, `[HD]`, hashtags, channel name, the series
@@ -346,6 +347,9 @@ Microsoft).
   11-character video id each, a title of 1 to 200 characters; a repeated id is kept once. The links
   are then not read again (`urls` is still required: the pack's identifier derives from it), and
   the title defaults to the single story's title, else "Mes histoires".
+- `cover`: the cover's picture, under the title band: `{"video": "<id>"}` (that story's thumbnail)
+  or `{"image": "data:image/png;base64,…"}` (PNG or JPEG, 5 MiB at most); left out: a mosaic of the
+  first thumbnails. Kept with the pack's source, so an update keeps it.
 - `replace`: with `videos`, the library file of a pack made from YouTube to update (as `GET
   /api/youtube/source` names it). The stories it already has keep their audio and thumbnail (taken
   from the pack: not downloaded nor converted again, so the settings of their audio stay those of

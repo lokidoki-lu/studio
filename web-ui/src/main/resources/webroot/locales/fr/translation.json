@@ -207,6 +207,17 @@
       "done_plural": "Pack « {{title}} » mis à jour : {{count}} histoires, dont {{reused}} reprises sans téléchargement ({{path}}). Sur la Lunii, mettez-le à jour depuis la bibliothèque.",
       "busy": "Une création YouTube est en cours : attendez sa fin pour modifier un pack.",
       "failed": "Impossible d'ouvrir le pack pour le modifier : {{message}}"
+    },
+    "cover": {
+      "label": "Couverture",
+      "help": "L'image du pack sur la Lunii, avec le titre écrit dessus",
+      "auto": "Mosaïque des premières miniatures",
+      "video": "Miniature de « {{title}} »",
+      "image": "Une image de l'ordinateur…",
+      "imageChosen": "Image choisie (cliquer pour en prendre une autre)",
+      "preview": "Aperçu de la couverture",
+      "badType": "Choisissez une image PNG ou JPEG.",
+      "tooLarge": "L'image dépasse {{max}} Mo."
     }
   },
 

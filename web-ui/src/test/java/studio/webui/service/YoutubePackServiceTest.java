@@ -401,6 +401,41 @@ class YoutubePackServiceTest {
     }
 
     @Test
+    void theCoverIsTheThumbnailOrThePictureChosen() throws Exception {
+        playlist(PLAYLIST, "Les Dalton", entry("aaaaaaaaaa1", "Un", 600), entry("aaaaaaaaaa2", "Deux", 600));
+        YoutubePackService service = service();
+        JsonArray videos = new JsonArray()
+                .add(new JsonObject().put("id", "aaaaaaaaaa1").put("title", "Le magot"))
+                .add(new JsonObject().put("id", "aaaaaaaaaa2").put("title", "Le toutou"));
+        YoutubePackJob byVideo = await(service.start(request(new JsonObject().put("urls", PLAYLIST).put("pauses", false)
+                .put("title", "Par video").put("videos", videos).put("cover", new JsonObject().put("video", "aaaaaaaaaa2")))));
+        assertEquals("DONE", byVideo.toJson().getString("state"), byVideo.toJson().encodePrettily());
+        assertEquals(new JsonObject().put("video", "aaaaaaaaaa2"), service.source("Par video.zip").getJsonObject("cover"));
+
+        java.io.ByteArrayOutputStream png = new java.io.ByteArrayOutputStream();
+        ImageIO.write(YoutubePackBuilderTest.picture(400, 300, Color.RED), "png", png);
+        String dataUrl = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png.toByteArray());
+        YoutubePackJob byImage = await(service.start(request(new JsonObject().put("urls", PLAYLIST).put("pauses", false)
+                .put("title", "Par image").put("videos", videos).put("cover", new JsonObject().put("image", dataUrl)))));
+        assertEquals("DONE", byImage.toJson().getString("state"), byImage.toJson().encodePrettily());
+        assertEquals(dataUrl, service.source("Par image.zip").getJsonObject("cover").getString("image"));
+        // The cover of the pack is the red picture (with the title band across the middle)
+        try (ZipFile z = new ZipFile(libraryDir.resolve("Par image.zip").toFile())) {
+            java.awt.image.BufferedImage cover = ImageIO.read(z.getInputStream(z.getEntry("thumbnail.png")));
+            Color corner = new Color(cover.getRGB(5, 5));
+            assertTrue(corner.getRed() > 200 && corner.getBlue() < 60, corner.toString());
+        }
+        // Without a choice: no cover in the source
+        YoutubePackJob auto = await(service.start(request(new JsonObject().put("urls", PLAYLIST).put("pauses", false)
+                .put("title", "Auto").put("videos", videos))));
+        assertEquals("DONE", auto.toJson().getString("state"));
+        assertEquals(null, service.source("Auto.zip").getValue("cover"));
+
+        assertThrows(YoutubePackException.class, () -> request(new JsonObject().put("urls", PLAYLIST)
+                .put("cover", new JsonObject().put("image", "data:text/html;base64,PGI+"))));
+    }
+
+    @Test
     void stopsDownloadingWhenYoutubeBlocks() throws Exception {
         playlist(PLAYLIST, "Bloqu\u00e9e", entry("ccccccccccc", "Un", 100), entry("ccccccccccd", "Deux", 100), entry("cccccccccce", "Trois", 100));
         blocking.add("ccccccccccd");

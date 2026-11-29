@@ -37,6 +37,9 @@ public final class YoutubePackRequest {
     private static final Set<String> HOSTS = Set.of("youtube.com", "www.youtube.com", "m.youtube.com",
             "music.youtube.com", "youtu.be", "www.youtu.be");
     private static final Pattern VIDEO_ID = Pattern.compile("[A-Za-z0-9_-]{11}");
+    private static final Pattern DATA_URL = Pattern.compile("data:image/(png|jpeg|jpg);base64,([A-Za-z0-9+/=\\s]+)");
+    /** Largest cover picture accepted. */
+    public static final int MAX_COVER_BYTES = 5 * 1024 * 1024;
 
     public final List<String> urls;
     /** Pack title, or null: the playlist (or video) title is used. */
@@ -69,6 +72,12 @@ public final class YoutubePackRequest {
      * new pack.
      */
     public final String replace;
+    /** The cover: the thumbnail of this video of the pack, or null. */
+    public final String coverVideo;
+    /** The cover: this picture (PNG or JPEG), or null. Neither: a mosaic of the first thumbnails. */
+    public final byte[] coverImage;
+    /** The type of {@link #coverImage}: "png" or "jpg". */
+    public final String coverImageType;
 
     /** A video kept in the preview. */
     public static final class Chosen {
@@ -90,7 +99,8 @@ public final class YoutubePackRequest {
     private YoutubePackRequest(List<String> urls, String title, String description, String voice, String engine,
                                boolean cleanTitles, boolean sponsorBlock, boolean seasons, boolean autoplayNext,
                                boolean pauses, int minDuration, int maxDuration, int menuSize, int bitrate, int maxVideos,
-                               YoutubeImageStyle imageStyle, boolean analyseOnly, List<Chosen> videos, String replace) {
+                               YoutubeImageStyle imageStyle, boolean analyseOnly, List<Chosen> videos, String replace,
+                               String coverVideo, byte[] coverImage, String coverImageType) {
         this.urls = urls;
         this.title = title;
         this.description = description;
@@ -110,6 +120,9 @@ public final class YoutubePackRequest {
         this.analyseOnly = analyseOnly;
         this.videos = videos;
         this.replace = replace;
+        this.coverVideo = coverVideo;
+        this.coverImage = coverImage;
+        this.coverImageType = coverImageType;
     }
 
     public static YoutubePackRequest fromJson(JsonObject body) {
@@ -179,6 +192,42 @@ public final class YoutubePackRequest {
         boolean analyseOnly = bool(body, "analyseOnly", false);
         List<Chosen> videos = analyseOnly ? null : chosen(body.getValue("videos"));
         String replace = analyseOnly ? null : text(body, "replace", 255);
+        // The cover chosen in the preview: {"video": id} or {"image": "data:image/png;base64,..."}
+        String coverVideo = null;
+        byte[] coverImage = null;
+        String coverImageType = null;
+        Object cover = analyseOnly ? null : body.getValue("cover");
+        if (cover != null) {
+            if (!(cover instanceof JsonObject)) {
+                throw invalid("cover doit \u00eatre un objet");
+            }
+            JsonObject c = (JsonObject) cover;
+            Object video = c.getValue("video");
+            Object image = c.getValue("image");
+            if (video != null) {
+                if (!(video instanceof String) || !VIDEO_ID.matcher((String) video).matches()) {
+                    throw invalid("Identifiant de vid\u00e9o invalide pour la couverture : " + video);
+                }
+                coverVideo = (String) video;
+            } else if (image != null) {
+                if (!(image instanceof String)) {
+                    throw invalid("L'image de couverture doit \u00eatre une cha\u00eene");
+                }
+                java.util.regex.Matcher m = DATA_URL.matcher((String) image);
+                if (!m.matches()) {
+                    throw invalid("L'image de couverture doit \u00eatre une image PNG ou JPEG");
+                }
+                if (m.group(2).length() > MAX_COVER_BYTES / 3 * 4 + 4) {
+                    throw invalid("L'image de couverture d\u00e9passe " + MAX_COVER_BYTES / (1024 * 1024) + " Mo");
+                }
+                try {
+                    coverImage = java.util.Base64.getDecoder().decode(m.group(2));
+                } catch (IllegalArgumentException e) {
+                    throw invalid("Image de couverture illisible");
+                }
+                coverImageType = m.group(1).equals("png") ? "png" : "jpg";
+            }
+        }
         if (replace != null && videos == null) {
             throw invalid("La mise \u00e0 jour d'un pack demande la liste de ses vid\u00e9os");
         }
@@ -186,7 +235,8 @@ public final class YoutubePackRequest {
                 bool(body, "cleanTitles", true), bool(body, "sponsorBlock", true), bool(body, "seasons", true),
                 bool(body, "autoplayNext", false), bool(body, "pauses", true),
                 minDuration, maxDuration, integer(body, "menuSize", DEFAULT_MENU_SIZE, 0, 50), bitrate,
-                integer(body, "maxVideos", DEFAULT_MAX_VIDEOS, 1, MAX_VIDEOS), imageStyle, analyseOnly, videos, replace);
+                integer(body, "maxVideos", DEFAULT_MAX_VIDEOS, 1, MAX_VIDEOS), imageStyle, analyseOnly, videos, replace,
+                coverVideo, coverImage, coverImageType);
     }
 
     /** The settings, as a pack made from YouTube keeps them to be updated later. */
@@ -278,7 +328,33 @@ public final class YoutubePackRequest {
         if (u.chars().anyMatch(c -> c <= ' ' || c == 0x7f)) {
             throw invalid("Lien invalide : " + raw);
         }
+        // A video opened from a playlist ("watch?v=…&list=…", "youtu.be/…?list=…"): the whole
+        // playlist is wanted. Not a mix (RD…), endless and made for one viewer, nor the private
+        // lists (watch later, liked videos)
+        String list = playlistId(uri.getRawQuery());
+        if (list != null && !uri.getPath().startsWith("/playlist")) {
+            return "https://www.youtube.com/playlist?list=" + list;
+        }
         return uri.toString();
+    }
+
+    private static final Pattern LIST_ID = Pattern.compile("[A-Za-z0-9_-]{10,64}");
+
+    /** The playlist named by a link's query, when it is one to take in full; null otherwise. */
+    static String playlistId(String query) {
+        if (query == null) {
+            return null;
+        }
+        for (String part : query.split("&")) {
+            if (part.startsWith("list=")) {
+                String id = part.substring("list=".length());
+                if (LIST_ID.matcher(id).matches() && !id.startsWith("RD") && !id.equals("WL") && !id.equals("LL")
+                        && !id.startsWith("UL")) {
+                    return id;
+                }
+            }
+        }
+        return null;
     }
 
     /** Whether the link names a playlist page (and not a video that happens to be in one). */

@@ -101,6 +101,19 @@ public final class YoutubePackBuilder {
          */
         JsonObject source;
 
+        /** The picture chosen for the cover, or null: a mosaic of the first thumbnails. */
+        BufferedImage cover;
+        /** That picture's file, kept in the pack with the source; and its extension. */
+        byte[] coverFile;
+        String coverExt;
+
+        public Settings withCover(BufferedImage cover, byte[] coverFile, String coverExt) {
+            this.cover = cover;
+            this.coverFile = coverFile;
+            this.coverExt = coverExt;
+            return this;
+        }
+
         public Settings withSource(JsonObject source, int version) {
             this.source = source;
             this.version = Math.max(1, version);
@@ -193,7 +206,8 @@ public final class YoutubePackBuilder {
         // 2) Cover
         List<BufferedImage> thumbs = new ArrayList<>();
         stories.forEach(s -> thumbs.add(s.image));
-        BufferedImage cover = mosaic(thumbs, settings.title, style);
+        BufferedImage cover = settings.cover != null ? mosaic(List.of(settings.cover), settings.title, style)
+                : mosaic(thumbs, settings.title, style);
         byte[] coverPng = png(cover);
         String coverImage = assets.bytes(coverPng, ".png");
         String coverAudio = voice.apply(settings.title);
@@ -298,6 +312,15 @@ public final class YoutubePackBuilder {
                         .put("title", settings.title)
                         .put("description", settings.description)
                         .put("videos", videos);
+                if (settings.coverFile != null) {
+                    String coverEntry = THUMBNAILS_DIR + "cover." + settings.coverExt;
+                    source.put("cover", new JsonObject().put("image", coverEntry));
+                    zip.setLevel(Deflater.NO_COMPRESSION);
+                    zip.putNextEntry(new ZipEntry(coverEntry));
+                    zip.write(settings.coverFile);
+                    zip.closeEntry();
+                    zip.setLevel(Deflater.DEFAULT_COMPRESSION);
+                }
                 zip.putNextEntry(new ZipEntry(SOURCE_ENTRY));
                 zip.write(source.encodePrettily().getBytes(StandardCharsets.UTF_8));
                 zip.closeEntry();

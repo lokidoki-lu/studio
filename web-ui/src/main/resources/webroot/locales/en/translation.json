@@ -207,6 +207,17 @@
       "done_plural": "Pack \"{{title}}\" updated: {{count}} stories, {{reused}} of them reused without downloading ({{path}}). Update it on the device from the library.",
       "busy": "A YouTube creation is running: wait for it to end before editing a pack.",
       "failed": "Could not open the pack for editing: {{message}}"
+    },
+    "cover": {
+      "label": "Cover",
+      "help": "The pack's picture on the device, with the title written on it",
+      "auto": "Mosaic of the first thumbnails",
+      "video": "Thumbnail of \"{{title}}\"",
+      "image": "A picture from the computer…",
+      "imageChosen": "Picture chosen (click to take another one)",
+      "preview": "Preview of the cover",
+      "badType": "Choose a PNG or JPEG picture.",
+      "tooLarge": "The picture is larger than {{max}} MB."
     }
   },
 
