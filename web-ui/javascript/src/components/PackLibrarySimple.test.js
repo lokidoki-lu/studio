@@ -101,6 +101,7 @@ const cards = () => Array.from(container.querySelectorAll('.simple-card'));
 const card = (title) => cards().find(c => c.querySelector('.simple-title').textContent === title);
 const button = (root, text) => Array.from(root.querySelectorAll('button')).find(b => b.textContent.trim() === text);
 const byLabel = (label) => container.querySelector(`[aria-label="${label.replace(/"/g, '\\"')}"]`);
+const deviceTitles = () => Array.from(container.querySelectorAll('.simple-device-title')).map(e => e.textContent);
 const flush = () => act(() => new Promise(resolve => setTimeout(resolve, 0)));
 const change = (element, value, property = 'value') => {
     const proto = Object.getPrototypeOf(element);
@@ -250,6 +251,8 @@ describe('PackLibrarySimple', () => {
         renderSimple({device: DEVICE, library: LIBRARY, ...props});
         expect(byLabel('simpleLibrary.device.moveUp {"title":"Aladdin"}').disabled).toBe(true);
         act(() => { byLabel('simpleLibrary.device.moveDown {"title":"Aladdin"}').click(); });
+        expect(props.reorderOnDevice).not.toHaveBeenCalled();
+        act(() => { button(container, 'simpleLibrary.device.order.save').click(); });
         expect(props.reorderOnDevice).toHaveBeenCalledWith(['u-other', 'u-on', 'u-mine']);
         // Aladdin is in the library already, the official pack cannot be copied
         expect(byLabel('simpleLibrary.device.save {"title":"Aladdin"}')).toBeNull();
@@ -257,6 +260,66 @@ describe('PackLibrarySimple', () => {
         act(() => { byLabel('simpleLibrary.device.save {"title":"Le mien"}').click(); });
         expect(props.addToLibrary).toHaveBeenCalledWith('u-mine', 'raw', expect.anything());
         expect(container.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')).toBe('25');
+    });
+
+    it('prepares many moves of the Lunii\'s stories and writes them once', () => {
+        const props = actions();
+        renderSimple({device: DEVICE, library: LIBRARY, ...props});
+        // Several moves: arrows, a typed position, then nothing written yet
+        act(() => { byLabel('simpleLibrary.device.moveUp {"title":"Le mien"}').click(); });
+        act(() => { byLabel('simpleLibrary.device.moveUp {"title":"Le mien"}').click(); });
+        expect(deviceTitles()).toEqual(['Le mien', 'Aladdin', 'Officiel']);
+        const position = byLabel('simpleLibrary.device.position {"title":"Le mien"}');
+        position.value = '3';
+        act(() => { position.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); });
+        expect(deviceTitles()).toEqual(['Aladdin', 'Officiel', 'Le mien']);
+        expect(props.reorderOnDevice).not.toHaveBeenCalled();
+        // Back to the device's order: nothing to save
+        expect(container.textContent).not.toContain('simpleLibrary.device.order.changed');
+        act(() => { byLabel('simpleLibrary.device.position {"title":"Aladdin"}').value = '9'; });
+        act(() => { byLabel('simpleLibrary.device.position {"title":"Aladdin"}').dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true})); });
+        expect(deviceTitles()).toEqual(['Officiel', 'Le mien', 'Aladdin']);
+        act(() => { button(container, 'simpleLibrary.device.order.save').click(); });
+        expect(props.reorderOnDevice).toHaveBeenCalledTimes(1);
+        expect(props.reorderOnDevice).toHaveBeenCalledWith(['u-other', 'u-mine', 'u-on']);
+        expect(button(container, 'simpleLibrary.device.order.save').disabled).toBe(true);
+        // The device now has that order: the bar goes away
+        const packs = DEVICE.packs;
+        renderSimple({device: {...DEVICE, packs: [packs[1], packs[2], packs[0]]}, library: LIBRARY, ...props});
+        expect(container.textContent).not.toContain('simpleLibrary.device.order.changed');
+        expect(deviceTitles()).toEqual(['Officiel', 'Le mien', 'Aladdin']);
+    });
+
+    it('keeps a refused order on screen to retry it, and cancels it', () => {
+        const props = actions();
+        renderSimple({device: DEVICE, library: LIBRARY, ...props});
+        act(() => { button(container, 'simpleLibrary.device.order.byTitle').click(); });
+        expect(deviceTitles()).toEqual(['Aladdin', 'Le mien', 'Officiel']);
+        act(() => { button(container, 'simpleLibrary.device.order.save').click(); });
+        // Refused: the device's list comes back in its old order (a new array)
+        renderSimple({device: {...DEVICE, packs: [...DEVICE.packs]}, library: LIBRARY, ...props});
+        expect(deviceTitles()).toEqual(['Aladdin', 'Le mien', 'Officiel']);
+        expect(button(container, 'simpleLibrary.device.order.save').disabled).toBe(false);
+        act(() => { button(container, 'simpleLibrary.device.order.cancel').click(); });
+        expect(deviceTitles()).toEqual(['Aladdin', 'Officiel', 'Le mien']);
+    });
+
+    it('moves a story of the Lunii by dragging it over another', () => {
+        const props = actions();
+        renderSimple({device: DEVICE, library: LIBRARY, ...props});
+        const rows = () => Array.from(container.querySelectorAll('.simple-device-pack'));
+        const dataTransfer = {setData: jest.fn(), effectAllowed: null};
+        const drag = (element, type) => {
+            const event = new Event(type, {bubbles: true, cancelable: true});
+            event.dataTransfer = dataTransfer;
+            element.dispatchEvent(event);
+        };
+        act(() => { drag(rows()[2], 'dragstart'); });
+        act(() => { drag(rows()[0], 'dragenter'); });
+        act(() => { drag(rows()[0], 'dragend'); });
+        expect(deviceTitles()).toEqual(['Le mien', 'Aladdin', 'Officiel']);
+        expect(dataTransfer.setData).toHaveBeenCalledWith('device-order', 'u-mine');
+        expect(props.reorderOnDevice).not.toHaveBeenCalled();
     });
 
     it('opens the preview of the pack, its archive when there is one', () => {

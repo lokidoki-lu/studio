@@ -290,7 +290,17 @@
       "moveUp": "Move “{{title}}” up in the Lunii menu",
       "moveDown": "Move “{{title}}” down in the Lunii menu",
       "save": "Copy “{{title}}” to the library",
-      "remove": "Remove “{{title}}” from the Lunii"
+      "remove": "Remove “{{title}}” from the Lunii",
+      "drag": "Drag to change its place in the Lunii's menu",
+      "position": "Place of “{{title}}” in the Lunii's menu",
+      "order": {
+        "hint": "Drag the stories, type their number or use the arrows.",
+        "byTitle": "Sort by title",
+        "changed": "New order not saved on the Lunii yet.",
+        "saving": "Saving the order…",
+        "save": "Save the order",
+        "cancel": "Cancel"
+      }
     },
     "library": {
       "title": "Library",

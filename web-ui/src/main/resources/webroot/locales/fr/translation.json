@@ -290,7 +290,17 @@
       "moveUp": "Monter « {{title}} » dans le menu de la Lunii",
       "moveDown": "Descendre « {{title}} » dans le menu de la Lunii",
       "save": "Copier « {{title}} » dans la bibliothèque",
-      "remove": "Retirer « {{title}} » de la Lunii"
+      "remove": "Retirer « {{title}} » de la Lunii",
+      "drag": "Glisser pour changer la place dans le menu de la Lunii",
+      "position": "Place de « {{title}} » dans le menu de la Lunii",
+      "order": {
+        "hint": "Glissez les histoires, tapez leur numéro ou utilisez les flèches.",
+        "byTitle": "Trier par titre",
+        "changed": "Nouvel ordre pas encore enregistré sur la Lunii.",
+        "saving": "Enregistrement de l'ordre…",
+        "save": "Enregistrer l'ordre",
+        "cancel": "Annuler"
+      }
     },
     "library": {
       "title": "Bibliothèque",
