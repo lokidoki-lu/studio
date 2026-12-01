@@ -159,11 +159,11 @@ public class YoutubePackService {
             }
             List<String> missing = new ArrayList<>();
             if (ytDlp == null) {
-                missing.add("yt-dlp (install\u00e9 avec Lunii Pack, ou \u00ab pip install yt-dlp \u00bb ; indiquez son Python avec "
-                        + TitleVoiceService.PYTHON_ENV + " ou -D" + TitleVoiceService.PYTHON_PROP + ")");
+                missing.add("yt-dlp (install\u00e9 par STUdio, ou dans le PATH, ou avec -D" + YTDLP_PROP
+                        + "=\u2026, ou \u00ab pip install yt-dlp \u00bb dans le Python indiqu\u00e9 par " + TitleVoiceService.PYTHON_ENV + ")");
             }
             if (ffmpeg == null) {
-                missing.add("ffmpeg (https://ffmpeg.org, dans le PATH ou avec -D" + FFMPEG_PROP + "=\u2026)");
+                missing.add("ffmpeg (install\u00e9 par STUdio, ou dans le PATH, ou avec -D" + FFMPEG_PROP + "=\u2026)");
             }
             return "Outils manquants : " + String.join(" ; ", missing);
         }
@@ -180,6 +180,8 @@ public class YoutubePackService {
     }
 
     private final CommandRunner runner;
+    /** Installs yt-dlp, ffmpeg and Deno in STUdio's folder; null in tests that do not need it. */
+    private final YoutubeToolsInstaller installer;
     private final List<String> pythonCandidates;
     private final SponsorBlock sponsorBlock;
     private final Speaker speaker;
@@ -229,12 +231,18 @@ public class YoutubePackService {
                         return libraryService.addPackFile(name, file.toString());
                     }
                 },
-                defaultTmpRoot(), YoutubePackService::sleep, defaultSearchDirs());
+                defaultTmpRoot(), YoutubePackService::sleep, defaultSearchDirs(), new YoutubeToolsInstaller());
     }
 
     public YoutubePackService(CommandRunner runner, List<String> pythonCandidates, SponsorBlock sponsorBlock, Speaker speaker,
                               Library library, Path tmpRoot, Sleeper sleeper, List<Path> searchDirs) {
+        this(runner, pythonCandidates, sponsorBlock, speaker, library, tmpRoot, sleeper, searchDirs, null);
+    }
+
+    public YoutubePackService(CommandRunner runner, List<String> pythonCandidates, SponsorBlock sponsorBlock, Speaker speaker,
+                              Library library, Path tmpRoot, Sleeper sleeper, List<Path> searchDirs, YoutubeToolsInstaller installer) {
         this.runner = runner;
+        this.installer = installer;
         this.pythonCandidates = pythonCandidates;
         this.sponsorBlock = sponsorBlock;
         this.speaker = speaker;
@@ -352,7 +360,16 @@ public class YoutubePackService {
         List<String> ytDlp = null;
         String version = null;
         String python = null;
-        for (String candidate : pythonCandidates) {
+        // STUdio's own copies come first, unless a program is given explicitly
+        Path mine = installer == null || System.getProperty(YTDLP_PROP) != null ? null : installer.installed(YoutubeToolsInstaller.Tool.YT_DLP);
+        if (mine != null) {
+            List<String> out = new ArrayList<>();
+            if (probe(List.of(mine.toString(), "--version"), out)) {
+                ytDlp = List.of(mine.toString());
+                version = out.isEmpty() ? null : out.get(0).trim();
+            }
+        }
+        for (String candidate : ytDlp != null ? List.<String>of() : pythonCandidates) {
             List<String> out = new ArrayList<>();
             if (probe(List.of(candidate, PYTHON_FLAG, "-c", "import yt_dlp.version as v; print(v.__version__)"), out)) {
                 ytDlp = List.of(candidate, PYTHON_FLAG, "-m", "yt_dlp");
@@ -369,20 +386,32 @@ public class YoutubePackService {
                 version = out.isEmpty() ? null : out.get(0).trim();
             }
         }
-        String ffmpeg = TitleVoiceService.unquote(System.getProperty(FFMPEG_PROP, "ffmpeg"));
-        if (!probe(List.of(ffmpeg, "-version"), new ArrayList<>())) {
-            ffmpeg = null;
+        String ffmpeg = null;
+        Path myFfmpeg = installer == null || System.getProperty(FFMPEG_PROP) != null ? null : installer.installed(YoutubeToolsInstaller.Tool.FFMPEG);
+        if (myFfmpeg != null && probe(List.of(myFfmpeg.toString(), "-version"), new ArrayList<>())) {
+            ffmpeg = myFfmpeg.toString();
         }
-        // yt-dlp only enables Deno by default; Lunii Pack installs Deno beside its Python
+        if (ffmpeg == null) {
+            ffmpeg = TitleVoiceService.unquote(System.getProperty(FFMPEG_PROP, "ffmpeg"));
+            if (!probe(List.of(ffmpeg, "-version"), new ArrayList<>())) {
+                ffmpeg = null;
+            }
+        }
+        // yt-dlp only enables Deno by default: STUdio's copy, then one beside the Python (as
+        // Lunii Pack installed it), then the PATH
         List<Path> dirs = new ArrayList<>();
+        Path myDeno = installer == null ? null : installer.installed(YoutubeToolsInstaller.Tool.DENO);
         Path pythonDir = python == null ? null : absoluteParent(python);
         if (pythonDir != null) {
             dirs.add(pythonDir);
         }
         dirs.addAll(searchDirs);
         List<String> js = new ArrayList<>();
+        if (myDeno != null) {
+            js.add("deno:" + myDeno);
+        }
         for (String name : List.of("deno", "node", "bun")) {
-            for (Path d : dirs) {
+            for (Path d : myDeno != null && name.equals("deno") ? List.<Path>of() : dirs) {
                 Path exe = d.resolve(windows() ? name + ".exe" : name);
                 if (Files.isRegularFile(exe)) {
                     js.add(name + ":" + exe.toAbsolutePath());
@@ -429,11 +458,91 @@ public class YoutubePackService {
         }
     }
 
+    // -- installation of the tools
+
+    /** The missing programs STUdio can install itself on this system. */
+    public Set<YoutubeToolsInstaller.Tool> installable(Tools t) {
+        if (installer == null) {
+            return Set.of();
+        }
+        Set<YoutubeToolsInstaller.Tool> missing = new java.util.HashSet<>();
+        if (t.ytDlp == null) {
+            missing.add(YoutubeToolsInstaller.Tool.YT_DLP);
+        }
+        if (t.ffmpeg == null) {
+            missing.add(YoutubeToolsInstaller.Tool.FFMPEG);
+        }
+        if (t.jsRuntimes.isEmpty()) {
+            missing.add(YoutubeToolsInstaller.Tool.DENO);
+        }
+        return installer.installable(missing);
+    }
+
+    /** {@code {available: ["ytDlp", "ffmpeg", "deno"], running, step, done, total, installed, queued, error}} */
+    public JsonObject installStatus(Tools t) {
+        JsonArray available = new JsonArray();
+        installable(t).forEach(tool -> available.add(tool.id));
+        JsonObject status = installer == null ? new JsonObject().put("running", false) : installer.status();
+        return status.put("available", available);
+    }
+
+    /**
+     * Starts installing the given programs (all the missing ones when empty). Refused while a
+     * creation or another installation runs: a program in use cannot be replaced on Windows.
+     */
+    public JsonObject install(Set<YoutubeToolsInstaller.Tool> wanted) {
+        if (installer == null) {
+            throw new YoutubePackException(YoutubePackException.Code.TOOLS_MISSING, "Installation automatique indisponible");
+        }
+        ensureIdle();
+        Tools t = tools(true);
+        Set<YoutubeToolsInstaller.Tool> todo = wanted.isEmpty() ? installable(t) : wanted;
+        if (todo.isEmpty() || todo.stream().noneMatch(installer::canInstall)) {
+            throw new YoutubePackException(YoutubePackException.Code.INVALID_REQUEST,
+                    "Rien \u00e0 installer : les outils sont d\u00e9j\u00e0 l\u00e0, ou ne peuvent pas \u00eatre install\u00e9s automatiquement sur ce syst\u00e8me");
+        }
+        if (!installer.start(todo)) {
+            throw new YoutubePackException(YoutubePackException.Code.BUSY, "Une installation est d\u00e9j\u00e0 en cours");
+        }
+        return installStatus(t);
+    }
+
+    public JsonObject cancelInstall() {
+        if (installer != null) {
+            installer.cancel();
+        }
+        return installer == null ? new JsonObject().put("running", false) : installer.status();
+    }
+
+    /** Runs {@code yt-dlp -U} on STUdio's copy when it was last checked a week ago or more. */
+    private void updateYtDlp(Tools t, YoutubePackJob job) throws InterruptedException {
+        if (installer == null || t.ytDlp == null || t.ytDlp.size() != 1 || !installer.updateDue(t.ytDlp.get(0))) {
+            return;
+        }
+        job.log("Recherche d'une mise \u00e0 jour de yt-dlp\u2026");
+        try {
+            int code = runner.run(List.of(t.ytDlp.get(0), "-U"), (line, err) -> LOGGER.info("yt-dlp -U: " + line),
+                    Duration.ofMinutes(3), () -> job.isCancelRequested());
+            if (code != 0) {
+                job.log("  mise \u00e0 jour de yt-dlp impossible (code " + code + "), la version actuelle est utilis\u00e9e");
+            }
+        } catch (YoutubePackException e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("yt-dlp update failed: " + e.getMessage());
+            job.log("  mise \u00e0 jour de yt-dlp impossible, la version actuelle est utilis\u00e9e");
+        }
+    }
+
     // -- jobs
 
     /** Starts a creation; refused while another one is running, or when a program is missing. */
     public YoutubePackJob start(YoutubePackRequest request) {
         ensureIdle();
+        if (installer != null && installer.isRunning()) {
+            throw new YoutubePackException(YoutubePackException.Code.BUSY,
+                    "Les outils sont en cours d'installation : attendez la fin avant de cr\u00e9er un pack");
+        }
         // Outside the lock: probing may take seconds
         Tools t = tools(false);
         if (!t.ready()) {
@@ -532,6 +641,7 @@ public class YoutubePackService {
 
             // 1) What the links hold, or the videos chosen in the preview
             job.step(YoutubePackJob.Step.ANALYSING, 0.01);
+            updateYtDlp(t, job);
             Analysis analysis = req.videos != null ? chosen(req, job) : analyse(t, req, job);
             if (req.analyseOnly) {
                 job.log(analysis.videos.size() + " vid\u00e9o(s) trouv\u00e9e(s) : v\u00e9rifiez les titres puis cr\u00e9ez le pack");

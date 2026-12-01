@@ -22,13 +22,16 @@ import studio.webui.service.YoutubePackException;
 import studio.webui.service.YoutubePackJob;
 import studio.webui.service.YoutubePackRequest;
 import studio.webui.service.YoutubePackService;
+import studio.webui.service.YoutubeToolsInstaller;
 
 import javax.imageio.ImageIO;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.util.EnumSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Packs made from YouTube links: {@code /api/youtube}. See API.md. */
@@ -42,7 +45,9 @@ public class YoutubeController {
         // Whether yt-dlp and ffmpeg are there; probing starts processes, hence blocking
         router.get("/tools").blockingHandler(ctx -> {
             boolean refresh = "true".equalsIgnoreCase(ctx.request().getParam("refresh"));
-            json(ctx, 200, service.tools(refresh).toJson()
+            YoutubePackService.Tools tools = service.tools(refresh);
+            json(ctx, 200, tools.toJson()
+                    .put("install", service.installStatus(tools))
                     .put("voices", new JsonArray(TitleVoiceService.SUGGESTED_VOICES))
                     .put("defaultVoice", TitleVoiceService.defaultVoice())
                     .put("bitrates", new JsonArray().add(48).add(64).add(96).add(128))
@@ -53,6 +58,38 @@ public class YoutubeController {
                     .put("imageStyles", imageStyles())
                     .put("defaultImageStyle", YoutubeImageStyle.DEFAULT.id));
         }, false);
+
+        // STUdio downloads yt-dlp, ffmpeg and Deno itself (into ~/.studio/tools), in the background.
+        // Body: {"tools": ["ytDlp", "ffmpeg", "deno"]}, or nothing for all the missing ones.
+        router.post("/tools/install").blockingHandler(ctx -> handle(ctx, () -> {
+            Set<YoutubeToolsInstaller.Tool> wanted = EnumSet.noneOf(YoutubeToolsInstaller.Tool.class);
+            JsonObject body = null;
+            try {
+                // No body: all the missing tools
+                if (ctx.getBody() != null && ctx.getBody().length() > 0) {
+                    body = ctx.getBodyAsJson();
+                }
+            } catch (DecodeException | ClassCastException e) {
+                throw new YoutubePackException(YoutubePackException.Code.INVALID_REQUEST, "Le corps de la requ\u00eate n'est pas un objet JSON");
+            }
+            JsonArray names = body == null ? null : body.getJsonArray("tools");
+            if (names != null) {
+                for (Object n : names) {
+                    YoutubeToolsInstaller.Tool tool = n instanceof String ? YoutubeToolsInstaller.Tool.fromId((String) n) : null;
+                    if (tool == null) {
+                        throw new YoutubePackException(YoutubePackException.Code.INVALID_REQUEST, "Outil inconnu : " + n);
+                    }
+                    wanted.add(tool);
+                }
+            }
+            json(ctx, 202, service.install(wanted));
+        }), false);
+
+        router.get("/tools/install").blockingHandler(ctx -> handle(ctx, () ->
+                json(ctx, 200, service.installStatus(service.tools(false)))), false);
+
+        router.post("/tools/install/cancel").blockingHandler(ctx -> handle(ctx, () ->
+                json(ctx, 200, service.cancelInstall())), false);
 
         // A sample picture in a style, for the dialog's preview. Drawn once per style.
         router.get("/image-styles/:style").blockingHandler(ctx -> {
