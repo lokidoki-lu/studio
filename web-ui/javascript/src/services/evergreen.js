@@ -20,3 +20,14 @@ export const fetchEvergreenAnnounce = () => {
     return apiFetch('/api/evergreen/announce')
         .then(handleJsonOrError);
 };
+
+// One-click update: {supported, reason, state, version, done, total, error}
+export const fetchSelfUpdateStatus = () => {
+    return apiFetch('/api/evergreen/update')
+        .then(handleJsonOrError);
+};
+
+export const startSelfUpdate = () => {
+    return apiFetch('/api/evergreen/update', {method: 'POST'})
+        .then(handleJsonOrError);
+};

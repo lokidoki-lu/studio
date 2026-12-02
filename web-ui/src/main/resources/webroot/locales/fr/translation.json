@@ -644,6 +644,17 @@
           "link": "Voir la version {{version}} sur GitHub"
         }
       },
+      "update": {
+        "button": "Mettre à jour vers la {{version}}",
+        "hint": "STUdio se ferme, installe la nouvelle version et se relance tout seul (environ une minute). Cette page se recharge ensuite.",
+        "starting": "Préparation de la mise à jour...",
+        "downloading": "Téléchargement de la nouvelle version...",
+        "installing": "Vérification de la nouvelle version...",
+        "restarting": "STUdio redémarre sur la nouvelle version, ne fermez pas sa fenêtre. Cette page se rechargera toute seule.",
+        "slow": "STUdio ne répond pas encore. S'il ne revient pas, relancez studio-windows.bat.",
+        "failed": "La mise à jour a échoué : {{error}}. Rien n'a été modifié.",
+        "retry": "Réessayer"
+      },
       "loadingFailed": "Échec du chargement de la version actuelle.",
       "fetchingFailed": "Échec de la récupération de la dernière version."
     },

@@ -11,6 +11,13 @@
 
 ## Évolutions de cette version (STUdio pour Lunii Pack)
 
+**0.4.7** — mise à jour en un clic : quand une nouvelle version sort, le message « Une nouvelle
+version est disponible » propose « Mettre à jour ». STUdio télécharge la version (vérifiée avec
+l'empreinte publiée sur GitHub), se ferme, remplace ses fichiers dans son dossier (l'ancienne version
+est gardée dans `.studio\update\version-precedente` et remise en place si la copie échoue), puis se
+relance tout seul ; la page se recharge dessus. Refusé pendant un transfert vers la Lunii. Il faut
+installer la 0.4.7 à la main une dernière fois : les versions suivantes s'installent d'un clic.
+
 **0.4.6** — changer l'ordre des histoires de la Lunii, dans la bibliothèque simple, ne relit plus
 toute la Lunii à chaque déplacement : on peut glisser les histoires, taper leur place ou les trier par
 titre, et le nouvel ordre est écrit en une fois avec « Enregistrer l'ordre » (« Annuler » revient à

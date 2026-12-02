@@ -11,6 +11,13 @@ About this fork
 
 ## Changes in this version (STUdio for Lunii Pack)
 
+**0.4.7** — one-click update: when a new version is out, the "A new version is available" message
+offers "Update". STUdio downloads it (checked against the digest GitHub publishes), stops, replaces
+its files in its folder (the previous version is kept in `.studio/update/version-precedente` and put
+back if the copy fails), then starts again by itself; the page reloads on it. Refused during a
+transfer to the Lunii. 0.4.7 itself is installed by hand one last time: the next versions install in
+one click.
+
 **0.4.6** — reordering the Lunii's stories, in the simple library, no longer re-reads the whole
 Lunii after each move: stories can be dragged, given a position number or sorted by title, and the
 new order is written in one go with "Save the order" ("Cancel" goes back to the Lunii's order).

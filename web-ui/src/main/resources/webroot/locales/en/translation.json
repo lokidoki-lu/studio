@@ -644,6 +644,17 @@
           "link": "View version {{version}} on GitHub"
         }
       },
+      "update": {
+        "button": "Update to {{version}}",
+        "hint": "STUdio closes, installs the new version and starts again by itself (about a minute). This page then reloads.",
+        "starting": "Preparing the update...",
+        "downloading": "Downloading the new version...",
+        "installing": "Checking the new version...",
+        "restarting": "STUdio is restarting on the new version, do not close its window. This page will reload by itself.",
+        "slow": "STUdio is not answering yet. If it does not come back, start studio-windows.bat again.",
+        "failed": "The update failed: {{error}}. Nothing was changed.",
+        "retry": "Try again"
+      },
       "loadingFailed": "Failed to load current version.",
       "fetchingFailed": "Failed to fetch latest release."
     },
