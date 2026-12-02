@@ -14,7 +14,7 @@ import {fetchYoutubeTools, installYoutubeTools, fetchYoutubeToolsInstall, cancel
 import {BITRATES, IMAGE_STYLES, imageStyleSampleUrl, setImageStyle, defaultForm, formProblem, buildPreviewRequest, buildPackRequest,
     previewFromResult, keptVideos, previewProblem, coverOf, MAX_COVER_BYTES, thumbnailUrl, formatDuration, isPreviewJob, isRunning, progressPercent, lastLines,
     EDIT_EVENT, formFromSource, previewFromSource, mergePreview, appendLinks, parseLinks,
-    errorText, pendingJobId, setPendingJobId} from "../utils/youtube";
+    errorText, pendingJobId, setPendingJobId, missingVideos, canComplete} from "../utils/youtube";
 import Modal from "./Modal";
 import {TITLE_VOICES, speakTitle} from "../utils/titleAssets";
 
@@ -817,6 +817,12 @@ export class YoutubePack extends React.Component {
             {editing
                 ? <p className="youtube-pack-hint youtube-pack-editing">{t('youtubePack.edit.hint', { path: editing.path, version: editing.version })}</p>
                 : <p className="youtube-pack-hint">{t('youtubePack.preview.hint', { count: videos.length })}</p>}
+            {!editing && preview.existing && <div className="youtube-pack-existing" role="status">
+                <p>{t('youtubePack.existing.text', { title: preview.existing.title || preview.existing.path, path: preview.existing.path })}</p>
+                <button type="button" className="ui-btn" onClick={() => this.onEditPack(preview.existing.path)}>
+                    <span className="glyphicon glyphicon-pencil"/> {t('youtubePack.existing.edit')}
+                </button>
+            </div>}
             <div className="youtube-pack-grid">
                 <label htmlFor="youtube-pack-title">{t('youtubePack.title')}</label>
                 <div className="youtube-pack-with-listen">
@@ -854,7 +860,9 @@ export class YoutubePack extends React.Component {
                                 <input type="text" maxLength={200} value={v.title} disabled={!keep} onChange={this.onVideoTitle(i)}
                                        aria-label={t('youtubePack.preview.storyTitleOf', { index: i + 1 })} />
                                 {v.raw && v.raw !== v.title && <div className="youtube-pack-raw" title={v.raw}>{v.raw}</div>}
-                                {editing && !v.inPack && <div className="youtube-pack-new">{t('youtubePack.edit.new')}</div>}
+                                {editing && !v.inPack && <div className={`youtube-pack-new ${v.missing ? 'missing' : ''}`}>
+                                    {v.missing ? t('youtubePack.missing.badge', { reason: t(`youtubePack.missing.reasons.${v.missing}`) }) : t('youtubePack.edit.new')}
+                                </div>}
                             </td>
                             {hasGroups && <td className="youtube-pack-group" title={v.group || ''}>{v.group || ''}</td>}
                             <td className="youtube-pack-duration">{formatDuration(v.duration)}</td>
@@ -895,6 +903,29 @@ export class YoutubePack extends React.Component {
         </div>;
     }
 
+    // The videos the pack does not have, and why; "Compléter le pack" asks again for those worth it
+    renderMissing(result) {
+        const { t } = this.props;
+        const missing = missingVideos(result);
+        if (missing.length === 0) {
+            return null;
+        }
+        return <div className="youtube-pack-missing" role="status">
+            <p><strong>{t('youtubePack.missing.title', { count: missing.length })}</strong></p>
+            <ul>
+                {missing.map(m => <li key={m.id} title={m.detail || ''}>
+                    {m.title || m.id} <span className="youtube-pack-missing-reason">({t(`youtubePack.missing.reasons.${m.reason}`, { defaultValue: m.reason })})</span>
+                </li>)}
+            </ul>
+            {canComplete(result) && <>
+                <p className="youtube-pack-hint">{t('youtubePack.missing.completeHint')}</p>
+                <button type="button" className="ui-btn youtube-pack-complete" onClick={() => this.onEditPack(result.path)}>
+                    <span className="glyphicon glyphicon-download-alt"/> {t('youtubePack.missing.complete')}
+                </button>
+            </>}
+        </div>;
+    }
+
     renderJob() {
         const { t } = this.props;
         const { job, startError } = this.state;
@@ -916,6 +947,7 @@ export class YoutubePack extends React.Component {
                 {job.result.silentTitles > 0 && <p>{t('youtubePack.silent', { count: job.result.silentTitles })}</p>}
                 {job.result.blocked && <p>{t('youtubePack.blocked')}</p>}
             </div>}
+            {job.state === 'DONE' && this.renderMissing(job.result)}
             {job.state === 'FAILED' && <div className="youtube-pack-error" role="alert">{t('youtubePack.failed', { message: errorText(t, job.error, job.message) })}</div>}
             {job.state === 'CANCELLED' && <div className="youtube-pack-error" role="status">{t('youtubePack.cancelled')}</div>}
             {job.warnings > 0 && <p className="youtube-pack-hint">{t('youtubePack.warnings', { count: job.warnings })}</p>}

@@ -11,6 +11,14 @@ About this fork
 
 ## Changes in this version (STUdio for Lunii Pack)
 
+**0.4.8** — sturdier YouTube import: when YouTube blocks or a video fails, the pack remembers the
+missing videos and "Complete the pack" downloads only them; videos already downloaded are kept for
+3 days after a cancellation or a failure, and picked up without downloading them again. A failed
+download is tried once more (after updating yt-dlp when YouTube changed). The end of a creation
+lists the missing videos and why. Making a pack again from the same links offers to update the
+existing one, else the new one gets its own identifier so that the Lunii keeps both. Each video is
+converted during the pause before the next one: faster.
+
 **0.4.7** — one-click update: when a new version is out, the "A new version is available" message
 offers "Update". STUdio downloads it (checked against the digest GitHub publishes), stops, replaces
 its files in its folder (the previous version is kept in `.studio/update/version-precedente` and put

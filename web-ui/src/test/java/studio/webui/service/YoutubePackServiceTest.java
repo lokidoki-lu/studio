@@ -58,6 +58,8 @@ class YoutubePackServiceTest {
     private final Set<String> ageRestricted = new HashSet<>();
     private final Set<String> fragmentsOnly = new HashSet<>();
     private final Set<String> metadataTimesOut = new HashSet<>();
+    /** Videos whose download fails this many more times, then works. */
+    private final Map<String, Integer> flaky = new HashMap<>();
     private final List<String> spokenTexts = Collections.synchronizedList(new ArrayList<>());
     private boolean voiceRefusesText = false;
     private final Map<String, List<double[]>> segments = new HashMap<>();
@@ -117,6 +119,11 @@ class YoutubePackServiceTest {
             }
             if (failing.contains(id)) {
                 sink.line("ERROR: [youtube] " + id + ": Private video", true);
+                return 1;
+            }
+            if (flaky.getOrDefault(id, 0) > 0) {
+                flaky.merge(id, -1, Integer::sum);
+                sink.line("ERROR: [download] Got error: Connection reset by peer", true);
                 return 1;
             }
             Path out = Paths.get(cmd.get(cmd.indexOf("-o") + 1)).getParent();
@@ -267,7 +274,10 @@ class YoutubePackServiceTest {
         failing.add("bbbbbbbbbb2");
         List<Long> pauses = new ArrayList<>();
         sleeper = (ms, cancelled) -> pauses.add(ms);
-        YoutubePackJob job = await(service().start(request(new JsonObject()
+        YoutubePackService s = service();
+        s.pauseMinMillis = 60_000;
+        s.pauseMaxMillis = 60_000;
+        YoutubePackJob job = await(s.start(request(new JsonObject()
                 .put("urls", new JsonArray().add("https://www.youtube.com/watch?v=bbbbbbbbbb1").add("youtu.be/bbbbbbbbbb2"))
                 .put("title", "Mes contes").put("sponsorBlock", false).put("bitrate", 64))));
         JsonObject state = job.toJson();
@@ -276,8 +286,16 @@ class YoutubePackServiceTest {
         assertEquals(1, state.getJsonObject("result").getInteger("skipped"));
         assertTrue(state.getInteger("warnings") >= 1);
         assertTrue(state.getJsonArray("log").encode().contains("Private video"));
+        // One pause between the two downloads, shortened by the conversion of the first video made meanwhile
         assertEquals(1, pauses.size());
+        assertTrue(pauses.get(0) > 50_000 && pauses.get(0) <= 60_000, "pause " + pauses);
         assertTrue(Files.isRegularFile(libraryDir.resolve("Mes contes.zip")));
+        // A private video: not asked twice, listed as missing for good
+        assertEquals(1, commands.stream().filter(c -> c.contains("--write-thumbnail") && c.get(c.size() - 1).endsWith("bbbbbbbbbb2")).count());
+        JsonObject missing = state.getJsonObject("result").getJsonArray("missing").getJsonObject(0);
+        assertEquals("bbbbbbbbbb2", missing.getString("id"));
+        assertEquals("UNAVAILABLE", missing.getString("reason"));
+        assertFalse(missing.getBoolean("retry"));
         assertTrue(commands.stream().anyMatch(c -> c.contains("64k")));
     }
 
@@ -452,6 +470,124 @@ class YoutubePackServiceTest {
         YoutubePackJob failed = await(service().start(request(new JsonObject().put("urls", PLAYLIST).put("pauses", false))));
         assertEquals("FAILED", failed.toJson().getString("state"));
         assertEquals("BLOCKED", failed.toJson().getString("error"));
+    }
+
+    @Test
+    void aPackStoppedByYoutubeIsCompletedLater() throws Exception {
+        playlist(PLAYLIST, "Bloqu\u00e9e", entry("mmmmmmmmmm1", "Un", 100), entry("mmmmmmmmmm2", "Deux", 100), entry("mmmmmmmmmm3", "Trois", 100));
+        blocking.add("mmmmmmmmmm2");
+        YoutubePackService service = service();
+        JsonObject state = await(service.start(request(new JsonObject().put("urls", PLAYLIST).put("pauses", false)))).toJson();
+        assertEquals("DONE", state.getString("state"), state.encodePrettily());
+        JsonObject result = state.getJsonObject("result");
+        assertEquals(1, result.getInteger("stories"));
+        assertEquals(List.of("BLOCKED", "BLOCKED"), result.getJsonArray("missing").stream()
+                .map(o -> ((JsonObject) o).getString("reason")).collect(Collectors.toList()));
+        assertTrue(result.getJsonArray("missing").getJsonObject(0).getBoolean("retry"));
+
+        // The pack remembers them, at their place
+        JsonObject source = service.source(result.getString("path"));
+        JsonArray videos = source.getJsonArray("videos");
+        assertEquals(List.of("mmmmmmmmmm1", "mmmmmmmmmm2", "mmmmmmmmmm3"), videos.stream()
+                .map(o -> ((JsonObject) o).getString("id")).collect(Collectors.toList()));
+        assertEquals(null, videos.getJsonObject(0).getString("missing"));
+        assertEquals("BLOCKED", videos.getJsonObject(1).getString("missing"));
+        assertTrue(videos.getJsonObject(2).getBoolean("retry"));
+
+        // "Compléter le pack": the update downloads only the missing ones
+        blocking.clear();
+        commands.clear();
+        JsonArray chosen = new JsonArray();
+        videos.forEach(o -> chosen.add(new JsonObject().put("id", ((JsonObject) o).getString("id")).put("title", ((JsonObject) o).getString("title"))));
+        JsonObject completed = await(service.start(request(new JsonObject().put("urls", PLAYLIST).put("pauses", false)
+                .put("replace", result.getString("path")).put("videos", chosen)))).toJson();
+        assertEquals("DONE", completed.getString("state"), completed.encodePrettily());
+        assertEquals(3, completed.getJsonObject("result").getInteger("stories"));
+        assertEquals(1, completed.getJsonObject("result").getInteger("reused"));
+        assertTrue(completed.getJsonObject("result").getJsonArray("missing").isEmpty());
+        assertEquals(List.of("https://www.youtube.com/watch?v=mmmmmmmmmm2", "https://www.youtube.com/watch?v=mmmmmmmmmm3"),
+                commands.stream().filter(c -> c.contains("bestaudio/best")).map(c -> c.get(c.size() - 1)).collect(Collectors.toList()));
+        assertTrue(service.source(result.getString("path")).getJsonArray("videos").stream()
+                .noneMatch(o -> ((JsonObject) o).containsKey("missing")));
+    }
+
+    @Test
+    void videosDownloadedBeforeACancellationAreNotDownloadedAgain() throws Exception {
+        playlist(PLAYLIST, "Reprise", entry("nnnnnnnnnn1", "Un", 100), entry("nnnnnnnnnn2", "Deux", 100));
+        YoutubePackService service = service();
+        AtomicReference<YoutubePackJob> started = new AtomicReference<>();
+        CountDownLatch known = new CountDownLatch(1);
+        sleeper = (ms, cancelled) -> {
+            known.await(5, TimeUnit.SECONDS);
+            service.cancel(started.get().getId());
+        };
+        started.set(service.start(request(new JsonObject().put("urls", PLAYLIST))));
+        known.countDown();
+        assertEquals("CANCELLED", await(started.get()).toJson().getString("state"));
+        assertTrue(Files.isDirectory(tmp.resolve("work").resolve(YoutubePackService.CACHE_DIR).resolve("nnnnnnnnnn1")));
+
+        sleeper = (ms, cancelled) -> { };
+        commands.clear();
+        JsonObject state = await(service.start(request(new JsonObject().put("urls", PLAYLIST)))).toJson();
+        assertEquals("DONE", state.getString("state"), state.encodePrettily());
+        assertEquals(2, state.getJsonObject("result").getInteger("stories"));
+        assertEquals(List.of("https://www.youtube.com/watch?v=nnnnnnnnnn2"),
+                commands.stream().filter(c -> c.contains("bestaudio/best")).map(c -> c.get(c.size() - 1)).collect(Collectors.toList()));
+        assertTrue(state.getJsonArray("log").encode().contains("reprise(s) d'une cr\u00e9ation pr\u00e9c\u00e9dente"));
+        // In the pack: the downloads are removed
+        assertFalse(Files.exists(tmp.resolve("work").resolve(YoutubePackService.CACHE_DIR)));
+    }
+
+    @Test
+    void aFailedDownloadIsTriedOnceMore() throws Exception {
+        playlist(PLAYLIST, "Fragile", entry("ooooooooo01", "Un", 100), entry("ooooooooo02", "Deux", 100));
+        flaky.put("ooooooooo01", 1);
+        flaky.put("ooooooooo02", 5);
+        JsonObject state = await(service().start(request(new JsonObject().put("urls", PLAYLIST).put("pauses", false)))).toJson();
+        assertEquals("DONE", state.getString("state"), state.encodePrettily());
+        JsonObject result = state.getJsonObject("result");
+        assertEquals(1, result.getInteger("stories"));
+        assertEquals(2, commands.stream().filter(c -> c.contains("bestaudio/best") && c.get(c.size() - 1).endsWith("ooooooooo01")).count());
+        assertEquals(2, commands.stream().filter(c -> c.contains("bestaudio/best") && c.get(c.size() - 1).endsWith("ooooooooo02")).count());
+        assertTrue(state.getJsonArray("log").encode().contains("nouvel essai"));
+        JsonObject missing = result.getJsonArray("missing").getJsonObject(0);
+        assertEquals("DOWNLOAD", missing.getString("reason"));
+        assertTrue(missing.getBoolean("retry"));
+        assertTrue(missing.getString("detail").contains("Connection reset"));
+    }
+
+    @Test
+    void whatYtDlpSaysTellsWhetherToTryAgain() {
+        assertTrue(YoutubePackService.unavailable("[youtube] abc: Private video. Sign in if you've been granted access"));
+        assertTrue(YoutubePackService.unavailable("Sign in to confirm your age. This video may be inappropriate"));
+        assertTrue(YoutubePackService.unavailable("Join this channel to get access to members-only content"));
+        assertFalse(YoutubePackService.unavailable("Got error: Connection reset by peer"));
+        assertTrue(YoutubePackService.outdated("[youtube] abc: Unable to extract nsig function code"));
+        assertTrue(YoutubePackService.outdated("Requested format is not available. Use --list-formats"));
+        assertTrue(YoutubePackService.outdated("unable to download video data: HTTP Error 403: Forbidden"));
+        assertFalse(YoutubePackService.outdated("Got error: The read operation timed out"));
+        assertFalse(YoutubePackService.outdated(null));
+    }
+
+    @Test
+    void aPackMadeAgainFromTheSameLinksIsANewPackForTheLunii() throws Exception {
+        playlist(PLAYLIST, "Doublon", entry("ppppppppp01", "Un", 100), entry("ppppppppp02", "Deux", 100));
+        YoutubePackService service = service();
+        JsonObject first = await(service.start(request(new JsonObject().put("urls", PLAYLIST).put("pauses", false)))).toJson();
+        assertEquals("DONE", first.getString("state"), first.encodePrettily());
+
+        // The preview says which pack of the library has the same links
+        JsonObject preview = await(service.start(request(new JsonObject().put("urls", PLAYLIST).put("analyseOnly", true)))).toJson();
+        JsonObject existing = preview.getJsonObject("result").getJsonObject("existing");
+        assertNotNull(existing, preview.encodePrettily());
+        assertEquals("Doublon.zip", existing.getString("path"));
+        assertEquals("Doublon", existing.getString("title"));
+
+        // Made anyway: another identifier, so the Lunii keeps both
+        JsonObject second = await(service.start(request(new JsonObject().put("urls", PLAYLIST).put("pauses", false)))).toJson();
+        assertEquals("DONE", second.getString("state"), second.encodePrettily());
+        assertFalse(first.getJsonObject("result").getString("uuid").equals(second.getJsonObject("result").getString("uuid")));
+        assertTrue(second.getJsonArray("log").encode().contains("son propre identifiant"));
     }
 
     @Test

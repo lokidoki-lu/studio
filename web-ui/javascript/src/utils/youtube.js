@@ -139,11 +139,14 @@ export function buildPreviewRequest(form) {
     return {...buildRequest(form), analyseOnly: true};
 }
 
-// The preview, as the dialog edits it, from the result of a PREVIEW job: every video kept
+// The preview, as the dialog edits it, from the result of a PREVIEW job: every video kept.
+// existing: the pack of the library made from the same links ({path, title}), or null
 export function previewFromResult(result) {
     const videos = (result && Array.isArray(result.videos)) ? result.videos : [];
+    const existing = result && result.existing && typeof result.existing.path === 'string' ? result.existing : null;
     return {
         title: (result && result.title) || '',
+        existing,
         videos: videos
             .filter(v => v && typeof v.id === 'string')
             .map(v => ({
@@ -250,10 +253,20 @@ export function formFromSource(source, tools) {
     };
 }
 
-// The stories of the pack, as the preview shows them; inPack: already in the pack, not downloaded again
+// The stories of the pack, as the preview shows them; inPack: already in the pack, not downloaded again.
+// The videos missing from the pack (missing: why) are kept when worth asking for again
 export function previewFromSource(source) {
-    const preview = previewFromResult({title: source && source.title, videos: source && source.videos});
-    preview.videos = preview.videos.map(v => ({...v, inPack: true}));
+    const listed = (source && Array.isArray(source.videos)) ? source.videos : [];
+    const missing = {};
+    listed.forEach(v => {
+        if (v && typeof v.id === 'string' && typeof v.missing === 'string') {
+            missing[v.id] = {missing: v.missing, retry: v.retry === true};
+        }
+    });
+    const preview = previewFromResult({title: source && source.title, videos: listed});
+    preview.videos = preview.videos.map(v => missing[v.id]
+        ? {...v, inPack: false, missing: missing[v.id].missing, keep: missing[v.id].retry}
+        : {...v, inPack: true});
     preview.cover = (source && source.cover) || null;
     return preview;
 }
@@ -275,6 +288,16 @@ export function appendLinks(links, more) {
         }
     });
     return all.join('\n');
+}
+
+// The videos a finished creation could not put in the pack: [{id, title, reason, retry, detail}]
+export function missingVideos(result) {
+    return result && Array.isArray(result.missing) ? result.missing.filter(m => m && typeof m.id === 'string') : [];
+}
+
+// Whether some of them are worth asking for again ("Compléter le pack")
+export function canComplete(result) {
+    return !!(result && typeof result.path === 'string') && missingVideos(result).some(m => m.retry === true);
 }
 
 // The thumbnail YouTube shows for a video

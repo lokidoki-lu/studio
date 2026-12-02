@@ -11,6 +11,14 @@
 
 ## Évolutions de cette version (STUdio pour Lunii Pack)
 
+**0.4.8** — import YouTube plus robuste : quand YouTube bloque ou qu'une vidéo échoue, le pack
+retient les vidéos manquantes et « Compléter le pack » ne télécharge qu'elles ; les vidéos déjà
+téléchargées sont gardées 3 jours après une annulation ou un échec, et reprises sans nouveau
+téléchargement. Un téléchargement raté est retenté une fois (après mise à jour de yt-dlp si YouTube
+a changé). La fin de création liste les vidéos manquantes et pourquoi. Recréer un pack avec les mêmes
+liens propose de modifier celui qui existe, sinon le nouveau a son propre identifiant pour que la
+Lunii garde les deux. Chaque vidéo est convertie pendant la pause avant la suivante : plus rapide.
+
 **0.4.7** — mise à jour en un clic : quand une nouvelle version sort, le message « Une nouvelle
 version est disponible » propose « Mettre à jour ». STUdio télécharge la version (vérifiée avec
 l'empreinte publiée sur GitHub), se ferme, remplace ses fichiers dans son dossier (l'ancienne version

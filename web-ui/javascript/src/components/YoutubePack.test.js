@@ -358,6 +358,60 @@ describe('YouTube button', () => {
         expect(body.videos).toEqual([{id: 'aaaaaaaaaa1', title: 'Le magot', duration: 600}, {id: 'bbbbbbbbbb1', title: 'Le nouveau', duration: 300}]);
     });
 
+    it('lists the videos left out, and completes the pack with those worth asking again', async () => {
+        fetchCurrentYoutubeJob.mockResolvedValue(running('j4'));
+        fetchYoutubeTools.mockResolvedValue({ready: true, jsRuntime: true, voices: ['fr-FR-DeniseNeural'], maxLinks: 20});
+        fetchYoutubeJob.mockResolvedValue({id: 'j4', state: 'DONE', step: 'FINISHED', progress: 1, log: [],
+            result: {path: 'Bloquee.zip', title: 'Bloquée', stories: 1, blocked: true, missing: [
+                {id: 'aaaaaaaaaa2', title: 'Deux', reason: 'BLOCKED', retry: true},
+                {id: 'aaaaaaaaaa3', title: 'Trois', reason: 'UNAVAILABLE', retry: false, detail: 'Private video'}
+            ]}});
+        const {component} = await mount();
+        act(() => { container.querySelector('.youtube-pack-button').click(); });
+        await flush();
+        await tick();
+        const items = Array.from(document.querySelectorAll('.youtube-pack-missing li'));
+        // (the test translation gives the default value: the reason's code)
+        expect(items.map(li => li.textContent)).toEqual(['Deux (BLOCKED)', 'Trois (UNAVAILABLE)']);
+        expect(items[1].title).toBe('Private video');
+
+        // The pack opened for updating: the missing video worth it is kept, the other left out
+        fetchYoutubeSource.mockResolvedValue({path: 'Bloquee.zip', version: 1, title: 'Bloquée', urls: ['PL'], options: {},
+            videos: [{id: 'aaaaaaaaaa1', title: 'Un'}, {id: 'aaaaaaaaaa2', title: 'Deux', missing: 'BLOCKED', retry: true},
+                {id: 'aaaaaaaaaa3', title: 'Trois', missing: 'UNAVAILABLE', retry: false}]});
+        act(() => { document.querySelector('.youtube-pack-complete').click(); });
+        await flush();
+        expect(fetchYoutubeSource).toHaveBeenCalledWith('Bloquee.zip');
+        expect(component().state.editing).toEqual({path: 'Bloquee.zip', version: 1});
+        const rows = Array.from(document.querySelectorAll('.youtube-pack-preview-table tbody tr'));
+        expect(rows.map(r => r.className)).toEqual(['', '', 'removed']);
+        expect(rows[1].querySelector('.youtube-pack-new.missing')).not.toBeNull();
+    });
+
+    it('offers to update the pack already made from the same links', async () => {
+        fetchCurrentYoutubeJob.mockResolvedValue(null);
+        fetchYoutubeTools.mockResolvedValue({ready: true, jsRuntime: true, voices: ['fr-FR-DeniseNeural'], maxLinks: 20});
+        const {component} = await mount();
+        act(() => { container.querySelector('.youtube-pack-button').click(); });
+        await flush();
+        startYoutubePack.mockResolvedValue({id: 'p5', kind: 'PREVIEW', state: 'RUNNING', step: 'ANALYSING', progress: 0, log: []});
+        act(() => { component().submit({urls: ['PL'], analyseOnly: true}); });
+        await flush();
+        fetchYoutubeJob.mockResolvedValue({id: 'p5', kind: 'PREVIEW', state: 'DONE', step: 'FINISHED', progress: 1, log: [],
+            result: {kind: 'preview', title: 'Doublon', videos: [{id: 'aaaaaaaaaa1', title: 'Un'}],
+                existing: {path: 'Doublon.zip', title: 'Doublon'}}});
+        await tick();
+        const notice = document.querySelector('.youtube-pack-existing');
+        expect(notice.textContent).toContain('Doublon.zip');
+        fetchYoutubeSource.mockResolvedValue({path: 'Doublon.zip', version: 1, title: 'Doublon', urls: ['PL'], options: {},
+            videos: [{id: 'aaaaaaaaaa1', title: 'Un'}]});
+        act(() => { notice.querySelector('button').click(); });
+        await flush();
+        expect(fetchYoutubeSource).toHaveBeenCalledWith('Doublon.zip');
+        expect(component().state.editing).toEqual({path: 'Doublon.zip', version: 1});
+        expect(document.querySelector('.youtube-pack-existing')).toBeNull();
+    });
+
     it('says so when a pack cannot be opened for editing', async () => {
         fetchCurrentYoutubeJob.mockResolvedValue(null);
         fetchYoutubeTools.mockResolvedValue({ready: true});
