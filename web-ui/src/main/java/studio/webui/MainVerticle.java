@@ -281,8 +281,9 @@ public class MainVerticle extends AbstractVerticle {
         // Library services
         router.mountSubRouter("/library", LibraryController.apiRouter(vertx, libraryService, storyTellerService::deviceBlockSize));
 
-        // Evergreen services
-        router.mountSubRouter("/evergreen", EvergreenController.apiRouter(vertx, evergreenService));
+        // Evergreen services, and the one-click update (refused while the device is in use)
+        router.mountSubRouter("/evergreen", EvergreenController.apiRouter(vertx, evergreenService,
+                new SelfUpdateService(), storyTellerService::deviceBusy));
 
         // Spoken titles for the editor
         TitleVoiceService titleVoiceService = new TitleVoiceService();

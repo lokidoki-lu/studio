@@ -432,3 +432,19 @@ it can never be read as an option; each run has a time limit (60 min per downloa
 runs with `-E`, from an empty folder of STUdio's temporary folder: nothing is imported from the
 current folder, and packages installed with `pip install --user` are found. What an interrupted
 creation left in the temporary folder is removed when STUdio starts.
+
+## Updating STUdio (one click)
+
+- `GET /api/evergreen/update`: `{supported, reason, state, version, done, total, error, installDir}`.
+  `supported` is false (with a `reason` for people) when STUdio was not started from the folder of a
+  downloaded release, or when that folder is read-only. `state`: `IDLE`, `DOWNLOADING` (`done` /
+  `total` bytes), `EXTRACTING`, `RESTARTING`, `FAILED` (`error`).
+- `POST /api/evergreen/update`: downloads the `studio-web-ui-*-dist.zip` of the latest release of
+  this repository (checked against the SHA-256 digest GitHub gives for it, when it gives one) into
+  `~/.studio/update`, then starts a script and stops STUdio. The script waits for it to stop, keeps a
+  copy of the current folder in `~/.studio/update/version-precedente`, copies the new version over it
+  (old `lib/` jars removed), puts the copy back if that fails, and starts STUdio again with
+  `-Dstudio.open=false` (no new browser tab: the page polls `/api/evergreen/infos` and reloads).
+  Answers `202` with the status. Refused with `409`: `DEVICE_BUSY` while a device operation is under
+  way, `UPDATE_REFUSED` (already up to date, update already running, release without zip, not
+  supported); `502 GITHUB_UNREACHABLE`.
