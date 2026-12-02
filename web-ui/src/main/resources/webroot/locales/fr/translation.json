@@ -141,7 +141,7 @@
     "steps": {
       "CHECKING": "Préparation",
       "ANALYSING": "Lecture des liens",
-      "DOWNLOADING": "Téléchargement",
+      "DOWNLOADING": "Téléchargement et conversion",
       "CONVERTING": "Conversion audio",
       "VOICES": "Voix des titres et images",
       "WRITING": "Ajout à la bibliothèque",
@@ -151,9 +151,9 @@
     "done_plural": "Pack « {{title}} » ajouté à la bibliothèque : {{count}} histoires ({{path}}).",
     "silent": "{{count}} titre sans voix : générez-le dans l'éditeur avant d'envoyer le pack sur la Lunii.",
     "silent_plural": "{{count}} titres sans voix : générez-les dans l'éditeur avant d'envoyer le pack sur la Lunii.",
-    "blocked": "YouTube a bloqué la suite des téléchargements : réessayez dans quelques heures pour les vidéos manquantes.",
+    "blocked": "YouTube a bloqué la suite des téléchargements : réessayez dans quelques heures avec « Compléter le pack ».",
     "failed": "Échec : {{message}}",
-    "cancelled": "Création annulée : rien n'a été ajouté à la bibliothèque.",
+    "cancelled": "Création annulée : rien n'a été ajouté à la bibliothèque. Les vidéos déjà téléchargées sont gardées 3 jours : relancer la création les reprend sans les télécharger à nouveau.",
     "warnings": "{{count}} avertissement : voyez le journal ci-dessous.",
     "warnings_plural": "{{count}} avertissements : voyez le journal ci-dessous.",
     "background": "Vous pouvez fermer cette fenêtre : la création continue, le bouton « Depuis YouTube » suit sa progression.",
@@ -230,6 +230,25 @@
       "preview": "Aperçu de la couverture",
       "badType": "Choisissez une image PNG ou JPEG.",
       "tooLarge": "L'image dépasse {{max}} Mo."
+    },
+    "missing": {
+      "title": "{{count}} vidéo manquante :",
+      "title_plural": "{{count}} vidéos manquantes :",
+      "badge": "manquante ({{reason}})",
+      "complete": "Compléter le pack",
+      "completeHint": "Le pack retient les vidéos manquantes : « Compléter le pack » ne télécharge qu'elles. Après un blocage par YouTube, attendez quelques heures.",
+      "reasons": {
+        "BLOCKED": "bloquée par YouTube, à réessayer plus tard",
+        "UNAVAILABLE": "privée, supprimée ou réservée (âge, abonnés)",
+        "DOWNLOAD": "téléchargement impossible, même au second essai",
+        "CONVERT": "conversion audio impossible",
+        "TOO_LARGE": "trop longue pour la Lunii",
+        "PACK_FULL": "le pack serait trop gros"
+      }
+    },
+    "existing": {
+      "text": "Un pack fait des mêmes liens est déjà dans la bibliothèque : « {{title}} » ({{path}}). Mieux vaut le modifier. Si vous en créez un nouveau, il aura son propre identifiant et la Lunii gardera les deux.",
+      "edit": "Modifier ce pack plutôt"
     }
   },
 

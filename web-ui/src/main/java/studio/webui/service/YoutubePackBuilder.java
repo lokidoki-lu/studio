@@ -85,6 +85,34 @@ public final class YoutubePackBuilder {
         }
     }
 
+    /**
+     * A video asked for and not in the pack, listed in {@value #SOURCE_ENTRY} at its place (before the
+     * story at {@code position}) with {@code "missing": reason} and no audio: updating the pack asks
+     * for it again.
+     */
+    public static final class MissingVideo {
+        final int position;
+        final String id;
+        final String title;
+        final String group;
+        final double duration;
+        final String reason;
+
+        public MissingVideo(int position, String id, String title, String group, double duration, String reason) {
+            this.position = position;
+            this.id = id;
+            this.title = title;
+            this.group = group;
+            this.duration = duration;
+            this.reason = reason;
+        }
+
+        JsonObject toJson() {
+            return new JsonObject().put("id", id).put("title", title).put("group", group)
+                    .put("duration", duration).put("missing", reason);
+        }
+    }
+
     /** Pack-level settings. */
     public static final class Settings {
         final String title;
@@ -111,6 +139,14 @@ public final class YoutubePackBuilder {
             this.cover = cover;
             this.coverFile = coverFile;
             this.coverExt = coverExt;
+            return this;
+        }
+
+        /** The videos asked for and not in the pack. */
+        List<MissingVideo> missing = List.of();
+
+        public Settings withMissing(List<MissingVideo> missing) {
+            this.missing = missing == null ? List.of() : List.copyOf(missing);
             return this;
         }
 
@@ -306,12 +342,24 @@ public final class YoutubePackBuilder {
                     }
                     videos.add(v);
                 }
+                // The videos missing at their place among those in the pack
+                JsonArray listed = new JsonArray();
+                for (int i = 0; i <= videos.size(); i++) {
+                    for (MissingVideo m : settings.missing) {
+                        if (m.position == i || (i == videos.size() && m.position > i)) {
+                            listed.add(m.toJson());
+                        }
+                    }
+                    if (i < videos.size()) {
+                        listed.add(videos.getJsonObject(i));
+                    }
+                }
                 JsonObject source = settings.source.copy()
                         .put("format", 1)
                         .put("packId", settings.packId)
                         .put("title", settings.title)
                         .put("description", settings.description)
-                        .put("videos", videos);
+                        .put("videos", listed);
                 if (settings.coverFile != null) {
                     String coverEntry = THUMBNAILS_DIR + "cover." + settings.coverExt;
                     source.put("cover", new JsonObject().put("image", coverEntry));

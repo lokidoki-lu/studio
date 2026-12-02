@@ -6,7 +6,7 @@
 
 import {parseLinks, defaultForm, imageStyleSampleUrl, formProblem, buildRequest, isRunning, isFinished, progressPercent, lastLines,
     buildPreviewRequest, previewFromResult, previewProblem, buildPackRequest, formatDuration, isPreviewJob,
-    formFromSource, previewFromSource, mergePreview, appendLinks, coverOf} from './youtube';
+    formFromSource, previewFromSource, mergePreview, appendLinks, coverOf, missingVideos, canComplete} from './youtube';
 
 describe('YouTube dialog', () => {
 
@@ -153,6 +153,31 @@ describe('updating a YouTube pack', () => {
         expect(preview.videos).toEqual([expect.objectContaining({id: 'aaaaaaaaaa1', title: 'Le magot', inPack: true, keep: true})]);
         expect(buildPackRequest(form, preview, 'Mes Dalton.zip')).toMatchObject({replace: 'Mes Dalton.zip',
             videos: [{id: 'aaaaaaaaaa1', title: 'Le magot', duration: 600}]});
+    });
+
+    it('asks again for the videos missing from the pack, when worth it', () => {
+        const preview = previewFromSource({videos: [
+            {id: 'aaaaaaaaaa1', title: 'Un'},
+            {id: 'aaaaaaaaaa2', title: 'Deux', missing: 'BLOCKED', retry: true},
+            {id: 'aaaaaaaaaa3', title: 'Trois', missing: 'UNAVAILABLE', retry: false}
+        ]});
+        expect(preview.videos.map(v => [v.id, v.inPack, v.keep, v.missing || null])).toEqual([
+            ['aaaaaaaaaa1', true, true, null], ['aaaaaaaaaa2', false, true, 'BLOCKED'], ['aaaaaaaaaa3', false, false, 'UNAVAILABLE']]);
+        expect(buildPackRequest(defaultForm(null), preview, 'X.zip').videos.map(v => v.id)).toEqual(['aaaaaaaaaa1', 'aaaaaaaaaa2']);
+    });
+
+    it('says what a creation left out, and whether to complete it', () => {
+        const result = {path: 'X.zip', missing: [{id: 'aaaaaaaaaa2', title: 'Deux', reason: 'UNAVAILABLE', retry: false}]};
+        expect(missingVideos(result)).toHaveLength(1);
+        expect(canComplete(result)).toBe(false);
+        expect(canComplete({...result, missing: [...result.missing, {id: 'aaaaaaaaaa3', reason: 'BLOCKED', retry: true}]})).toBe(true);
+        expect(missingVideos({})).toEqual([]);
+        expect(canComplete(null)).toBe(false);
+    });
+
+    it('knows the pack already made from the same links', () => {
+        expect(previewFromResult({videos: [], existing: {path: 'Doublon.zip', title: 'Doublon'}}).existing).toEqual({path: 'Doublon.zip', title: 'Doublon'});
+        expect(previewFromResult({videos: []}).existing).toBeNull();
     });
 
     it('adds the new stories after the others, once', () => {

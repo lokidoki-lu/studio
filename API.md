@@ -356,7 +356,10 @@ Microsoft).
   downloaded, spoken nor added. This is the dialog's preview:
   `{"kind": "preview", "title": "Les Dalton", "videos": [{"id": "aaaaaaaaaa2", "title": "Le magot",
   "raw": "Les Dalton - Le magot (S01E01) [HD]", "group": "Saison 1", "duration": 610.0}, …]}`
-  (`group`: sub-menu, or null; `duration`: seconds, 0 when unknown).
+  (`group`: sub-menu, or null; `duration`: seconds, 0 when unknown). `existing`: `{"path",
+  "title"}` of the library pack already made from the same links, when there is one (the dialog
+  offers to update it instead); a pack made anyway gets its own identifier, so that the device keeps
+  both.
 - `videos`: the stories kept in the preview, in the pack's order, with their titles (possibly
   edited): `[{"id": "aaaaaaaaaa2", "title": "Le magot", "group": "Saison 1"}, …]`. 1 to 200, an
   11-character video id each, a title of 1 to 200 characters; a repeated id is kept once. The links
@@ -377,7 +380,8 @@ description, and each video's id, title, sub-menu, duration and audio asset) and
 thumbnails in `youtube/`; STUdio ignores these entries otherwise. The library lists such an archive
 with `"youtube": true`. `GET /api/youtube/source?path=<file>` →
 `{"path", "version", "title", "description", "urls", "options", "videos": [{"id", "title", "group",
-"duration"}]}`; `404 NOT_FOUND` for a pack without `youtube.json` (made elsewhere, or before) or a
+"duration"}]}`; a video asked for and not in the pack is listed at its place with `"missing":
+"<reason>"` and `"retry"` (worth asking again: an update with it in `videos` downloads it); `404 NOT_FOUND` for a pack without `youtube.json` (made elsewhere, or before) or a
 file not in the library, `400` for a name that is not a plain `.zip` file name.
 
 `GET /api/youtube/image-styles/<style>.png` → a 320×240 sample picture in that style (a drawn
@@ -395,7 +399,12 @@ downloads stop and the pack is made with the videos already downloaded (`result.
 that asks to confirm the viewer's age, a link that cannot be read in time, a download left
 unfinished: that video is skipped (a warning in `log`), the others go on. So is a story whose MP3
 exceeds 256 MiB, and the stories that would take the pack beyond 2 GiB: STUdio could not read such
-a pack back, to convert or send it.
+a pack back, to convert or send it. A failed download is tried once more, after a few seconds, or
+after `yt-dlp -U` when STUdio's own yt-dlp seems outdated (once per creation); not for a private,
+removed or restricted video, nor after a time-out. Each video is converted right after its
+download, during the pause before the next one. Downloads go to `<tmp>/youtube/cache/<video id>`
+and are kept when a creation fails, is cancelled or is stopped by YouTube: the next creation takes
+them instead of downloading them again; they are removed once in a pack, or after 3 days.
 
 `GET /api/youtube/jobs/{id}`, `GET /api/youtube/jobs/current` (the running creation, else the last
 one; `204` without a body when there has been none) →
@@ -411,7 +420,11 @@ one; `204` without a body when there has been none) →
 - `step`: `CHECKING`, `ANALYSING`, `DOWNLOADING`, `CONVERTING`, `VOICES`, `WRITING`, `FINISHED`.
 - `progress`: 0 to 1, over the whole creation.
 - Finished: `result` (`DONE`: `{"path", "uuid", "title", "stories", "skipped", "silentTitles",
-  "blocked"}`), or `error` and `message` (`FAILED`, `CANCELLED`).
+  "blocked", "missing"}`), or `error` and `message` (`FAILED`, `CANCELLED`). `missing`: the videos
+  not in the pack, `[{"id", "title", "reason", "retry", "detail"}]`; `reason` is `BLOCKED` (YouTube
+  stopped the downloads), `UNAVAILABLE` (private, removed, restricted), `DOWNLOAD` (failed twice),
+  `CONVERT`, `TOO_LARGE` or `PACK_FULL`; `retry` is true for the first, third and fourth.
+  The step `CONVERTING` is no longer used: conversions run during `DOWNLOADING`.
 
 `POST /api/youtube/jobs/{id}/cancel` `{}` asks the creation to stop: the running program is killed,
 the temporary files removed, nothing is added to the library. Answers the job.

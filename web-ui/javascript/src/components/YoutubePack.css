@@ -392,3 +392,38 @@
 .youtube-pack-hint .youtube-pack-install-button {
     margin-top: 4px;
 }
+
+/* A video missing from the pack, in the update preview */
+.youtube-pack-new.missing {
+    background-color: var(--ui-surface-muted, #f8f9fb);
+    color: var(--ui-text-muted, #6b7280);
+    border: 1px solid var(--ui-border, #e3e6eb);
+}
+
+/* What a creation could not put in the pack; a pack already made from the same links */
+.youtube-pack-missing,
+.youtube-pack-existing {
+    color: var(--ui-text, #1f2430);
+    border: 1px solid var(--ui-border, #e3e6eb);
+    background-color: var(--ui-surface-muted, #f8f9fb);
+    border-radius: var(--ui-radius-sm, 6px);
+    padding: 8px 10px;
+    margin: 8px 0;
+}
+
+.youtube-pack-missing p,
+.youtube-pack-existing p {
+    margin: 0 0 6px;
+}
+
+.youtube-pack-missing ul {
+    margin: 0 0 6px;
+    padding-left: 20px;
+    max-height: 9em;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+}
+
+.youtube-pack-missing-reason {
+    color: var(--ui-text-muted, #6b7280);
+}
