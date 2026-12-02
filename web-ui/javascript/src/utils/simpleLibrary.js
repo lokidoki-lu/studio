@@ -115,6 +115,61 @@ export function movedOrder(devicePacks, index, delta) {
     return uuids;
 }
 
+/**
+ * The device packs in an order being prepared (uuids), before it is written to the device: the packs
+ * it names first, in its order, then any pack it does not name (one sent meanwhile) where it was.
+ * Without an order, the packs as they are.
+ */
+export function arrangedPacks(devicePacks, order) {
+    const packs = devicePacks || [];
+    if (!Array.isArray(order)) {
+        return packs;
+    }
+    const byUuid = new Map(packs.map(p => [p.uuid, p]));
+    const arranged = [];
+    for (const uuid of order) {
+        if (byUuid.has(uuid)) {
+            arranged.push(byUuid.get(uuid));
+            byUuid.delete(uuid);
+        }
+    }
+    return arranged.concat(packs.filter(p => byUuid.has(p.uuid)));
+}
+
+/** The uuids with the one given moved to the position given (from 0, clamped), or null if absent. */
+export function movedTo(uuids, uuid, position) {
+    const from = uuids.indexOf(uuid);
+    if (from === -1 || !Number.isFinite(position)) {
+        return null;
+    }
+    const to = Math.max(0, Math.min(uuids.length - 1, Math.trunc(position)));
+    const moved = uuids.slice();
+    moved.splice(from, 1);
+    moved.splice(to, 0, uuid);
+    return moved;
+}
+
+/** Whether two lists of packs (or uuids) are in the same order. */
+export function sameOrder(a, b) {
+    const ua = (a || []).map(x => typeof x === 'string' ? x : x.uuid);
+    const ub = (b || []).map(x => typeof x === 'string' ? x : x.uuid);
+    return ua.length === ub.length && ua.every((u, i) => u === ub[i]);
+}
+
+/** The uuids of the device packs sorted by title, in the order of the interface's language. */
+export function titleOrder(devicePacks, locale) {
+    let collator;
+    try {
+        collator = new Intl.Collator(locale || undefined, { sensitivity: 'base', numeric: true });
+    } catch (e) {
+        collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+    }
+    return (devicePacks || [])
+        .map(p => ({uuid: p.uuid, title: packTitle(p, p.uuid)}))
+        .sort((a, b) => collator.compare(a.title, b.title))
+        .map(p => p.uuid);
+}
+
 /** Share of the device storage in use, from 0 to 100, or null without storage figures. */
 export function storagePercent(metadata) {
     const storage = metadata && metadata.storage;

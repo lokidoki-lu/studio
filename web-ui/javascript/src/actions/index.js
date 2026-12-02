@@ -463,6 +463,31 @@ export const actionRemoveFromDevice = (uuid, t) => {
             });
 };
 
+/**
+ * The packs of the device in the order of the uuids sent to /reorder, or null when the two do not
+ * list the same packs (a pack added or removed meanwhile): the list must then be read again. Uuids
+ * are compared regardless of case, as the backend does.
+ */
+export function orderedPacks(packs, uuids) {
+    if (!Array.isArray(packs) || !Array.isArray(uuids) || packs.length !== uuids.length) {
+        return null;
+    }
+    const byUuid = new Map(packs.map(p => [String(p.uuid).toLowerCase(), p]));
+    if (byUuid.size !== packs.length) {
+        return null;
+    }
+    const ordered = [];
+    for (const uuid of uuids) {
+        const pack = byUuid.get(String(uuid).toLowerCase());
+        if (!pack) {
+            return null;
+        }
+        byUuid.delete(String(uuid).toLowerCase());
+        ordered.push(pack);
+    }
+    return ordered;
+}
+
 export const actionReorderOnDevice = (uuids, t) => {
     return (dispatch, getState) => mutex.acquire()
         .then(
@@ -472,8 +497,17 @@ export const actionReorderOnDevice = (uuids, t) => {
                     .then(resp => {
                         if (resp.success) {
                             toast.update(toastId, {type: toast.TYPE.SUCCESS, render: t('toasts.device.reordered'), autoClose: 5000});
-                            // Refresh device metadata and packs list
-                            dispatch(actionRefreshDevice(t));
+                            // Only the order changed: the packs listed are put in it, rather than read
+                            // again from the device. Re-reading walked every pack folder of the card
+                            // (sizes, night mode) after each move, which took long with many stories.
+                            const state = typeof getState === 'function' ? getState() : null;
+                            const current = state && state.device && Array.isArray(state.device.packs) ? state.device.packs : null;
+                            const ordered = current ? orderedPacks(current, uuids) : null;
+                            if (ordered) {
+                                dispatch(setDevicePacks(ordered));
+                            } else {
+                                dispatch(actionRefreshDevice(t));
+                            }
                         } else {
                             toast.update(toastId, { type: toast.TYPE.ERROR, render: <IssueReportToast content={<>{t('toasts.device.reorderingFailed')}</>} />, autoClose: false });
                             // The list shown was reordered optimistically: re-read the real order

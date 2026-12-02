@@ -14,7 +14,7 @@ import Modal from "./Modal";
 import YoutubePack from "./YoutubePack";
 import {requestYoutubeEdit} from "../utils/youtube";
 import DeviceUpdateButton from "./DeviceUpdateButton";
-import {simpleItems, movedOrder, storagePercent, packTitle, SIMPLE_SORTS} from "../utils/simpleLibrary";
+import {simpleItems, storagePercent, packTitle, SIMPLE_SORTS, arrangedPacks, movedTo, sameOrder, titleOrder} from "../utils/simpleLibrary";
 import {sizeUnit} from "../utils/purge";
 
 import './PackLibrarySimple.css';
@@ -38,8 +38,27 @@ export class PackLibrarySimple extends PackLibrary {
             notOnDevice: false,
             removingGroup: null,
             // uuid -> true while its "Send to my Lunii" is being started (conversion, verification)
-            sending: {}
+            sending: {},
+            // The order of the Lunii's stories being prepared (uuids), not written yet: moves are only
+            // shown until "Save the order", so that many of them cost one write to the device.
+            pendingOrder: null,
+            savingOrder: false,
+            // uuid of the story dragged in the Lunii's list
+            draggingDevicePack: null
         };
+    }
+
+    componentDidUpdate(prevProps, prevState) {
+        if (super.componentDidUpdate) {
+            super.componentDidUpdate(prevProps, prevState);
+        }
+        const packs = (this.props.device || {}).packs;
+        if (packs !== (prevProps.device || {}).packs && (this.state.savingOrder || this.state.pendingOrder)) {
+            // The device's list changed: written (it is now in the order prepared), refused or re-read.
+            // The order prepared stays until the device has it, so that a failure can be retried.
+            const done = !this.state.pendingOrder || sameOrder(arrangedPacks(packs, this.state.pendingOrder), packs);
+            this.setState({savingOrder: false, ...(done ? {pendingOrder: null} : {})});
+        }
     }
 
     formatSize = (bytes) => {
@@ -108,11 +127,101 @@ export class PackLibrarySimple extends PackLibrary {
         this.setState({previewing: {...(item.editable || item.group.packs[0]), uuid: item.uuid}});
     };
 
-    onMoveOnDevice = (index, delta) => () => {
-        const uuids = movedOrder(this.state.device.packs, index, delta);
-        if (uuids) {
-            this.props.reorderOnDevice(uuids);
+    /** The Lunii's stories in the order shown: the device's, or the one being prepared. */
+    shownDevicePacks() {
+        return arrangedPacks(this.state.device.packs, this.state.pendingOrder);
+    }
+
+    /** Moves a story of the Lunii to a position (from 0), in the order being prepared only. */
+    moveDevicePack = (uuid, position) => {
+        if (this.state.savingOrder) {
+            return;
         }
+        const order = movedTo(this.shownDevicePacks().map(p => p.uuid), uuid, position);
+        if (order) {
+            this.setState({pendingOrder: order});
+        }
+    };
+
+    onMoveOnDevice = (uuid, position) => () => this.moveDevicePack(uuid, position);
+
+    /** The position typed for a story (from 1), applied on Enter or when the field is left. */
+    onPositionTyped = (uuid, index) => (event) => {
+        if (event.type === 'keydown' && event.key !== 'Enter') {
+            return;
+        }
+        const typed = parseInt(event.target.value, 10);
+        if (Number.isFinite(typed) && typed - 1 !== index) {
+            this.moveDevicePack(uuid, typed - 1);
+        } else {
+            event.target.value = String(index + 1);
+        }
+    };
+
+    onSortDeviceByTitle = () => {
+        if (!this.state.savingOrder) {
+            this.setState({pendingOrder: titleOrder(this.shownDevicePacks(), this.props.i18n && this.props.i18n.language)});
+        }
+    };
+
+    onSaveDeviceOrder = () => {
+        const shown = this.shownDevicePacks();
+        if (this.state.savingOrder || sameOrder(shown, this.state.device.packs)) {
+            this.setState({pendingOrder: null});
+            return;
+        }
+        this.setState({savingOrder: true});
+        let done;
+        try {
+            done = Promise.resolve(this.props.reorderOnDevice(shown.map(p => p.uuid)));
+        } catch (e) {
+            done = Promise.reject(e);
+        }
+        // Whatever the outcome, the buttons come back (a refused order stays shown, to be retried)
+        return done.catch(e => console.error('failed to reorder the Lunii', e)).then(() => {
+            if (!this.unmounted && this.state.savingOrder) {
+                this.setState({savingOrder: false});
+            }
+        });
+    };
+
+    onCancelDeviceOrder = () => {
+        this.setState({pendingOrder: null, draggingDevicePack: null});
+    };
+
+    onDevicePackDragStart = (uuid) => (event) => {
+        if (this.state.savingOrder) {
+            event.preventDefault();
+            return;
+        }
+        if (event.dataTransfer) {
+            event.dataTransfer.effectAllowed = 'move';
+            // A type of its own: neither a file nor a 'device-pack' for the library to copy
+            event.dataTransfer.setData('device-order', uuid);
+        }
+        this.setState({draggingDevicePack: uuid});
+    };
+
+    onDevicePackDragEnter = (index) => (event) => {
+        const dragged = this.state.draggingDevicePack;
+        if (!dragged) {
+            return;
+        }
+        event.preventDefault();
+        const shown = this.shownDevicePacks();
+        if (shown[index] && shown[index].uuid !== dragged) {
+            this.moveDevicePack(dragged, index);
+        }
+    };
+
+    onDevicePackDragOver = (event) => {
+        if (this.state.draggingDevicePack) {
+            event.preventDefault();
+        }
+    };
+
+    onDevicePackDragEnd = () => {
+        this.setState({draggingDevicePack: null});
     };
 
     onSaveToLibrary = (uuid) => () => {
@@ -151,6 +260,7 @@ export class PackLibrarySimple extends PackLibrary {
         }
         const percent = storagePercent(device.metadata);
         const storage = device.metadata.storage || {};
+        const shown = this.shownDevicePacks();
         return <section className="simple-device" aria-label={t('simpleLibrary.device.title')}>
             <h2>{t('simpleLibrary.device.title')} <span className="simple-count">({device.packs.length})</span></h2>
             {percent !== null && <>
@@ -165,19 +275,32 @@ export class PackLibrarySimple extends PackLibrary {
             {this.renderDeviceRepair('simple-device-repair')}
             {device.packsLoading && <DeviceLoading />}
             {!device.packsLoading && device.packs.length === 0 && <p className="simple-empty">{t('library.device.empty')}</p>}
+            {!device.packsLoading && device.packs.length > 1 && this.renderDeviceOrderBar(shown)}
             {!device.packsLoading && device.packs.length > 0 && <ol className="simple-device-list">
-                {device.packs.map((pack, idx) => {
+                {shown.map((pack, idx) => {
                     const title = packTitle(pack, pack.uuid);
-                    return <li key={pack.uuid} className="simple-device-pack">
+                    return <li key={pack.uuid}
+                               className={`simple-device-pack ${this.state.draggingDevicePack === pack.uuid ? 'dragging' : ''}`}
+                               draggable={!this.state.savingOrder && shown.length > 1}
+                               onDragStart={this.onDevicePackDragStart(pack.uuid)}
+                               onDragEnter={this.onDevicePackDragEnter(idx)}
+                               onDragOver={this.onDevicePackDragOver}
+                               onDrop={this.onDevicePackDragOver}
+                               onDragEnd={this.onDevicePackDragEnd}
+                               title={t('simpleLibrary.device.drag')}>
+                        <input type="number" className="simple-device-position" min="1" max={shown.length}
+                               key={`${pack.uuid}@${idx}`} defaultValue={idx + 1} disabled={this.state.savingOrder || shown.length < 2}
+                               onKeyDown={this.onPositionTyped(pack.uuid, idx)} onBlur={this.onPositionTyped(pack.uuid, idx)}
+                               aria-label={t('simpleLibrary.device.position', { title })}/>
                         {pack.image ? <img src={pack.image} alt="" width="48" height="48"/> : <span className="simple-thumb-none" aria-hidden="true">♪</span>}
                         <span className="simple-device-title" title={title}>{title}</span>
                         {!pack.official && <DeviceUpdateButton status={this.deviceUpdateOf(pack.uuid)} badgeOnly />}
                         <span className="simple-device-actions">
-                            <button type="button" className="ui-btn ui-btn-icon" disabled={idx === 0}
-                                    onClick={this.onMoveOnDevice(idx, -1)}
+                            <button type="button" className="ui-btn ui-btn-icon" disabled={idx === 0 || this.state.savingOrder}
+                                    onClick={this.onMoveOnDevice(pack.uuid, idx - 1)}
                                     aria-label={t('simpleLibrary.device.moveUp', { title })} title={t('simpleLibrary.device.moveUp', { title })}>↑</button>
-                            <button type="button" className="ui-btn ui-btn-icon" disabled={idx === device.packs.length - 1}
-                                    onClick={this.onMoveOnDevice(idx, 1)}
+                            <button type="button" className="ui-btn ui-btn-icon" disabled={idx === shown.length - 1 || this.state.savingOrder}
+                                    onClick={this.onMoveOnDevice(pack.uuid, idx + 1)}
                                     aria-label={t('simpleLibrary.device.moveDown', { title })} title={t('simpleLibrary.device.moveDown', { title })}>↓</button>
                             {!pack.official && libraryUuids.indexOf(String(pack.uuid).toLowerCase()) === -1 &&
                             <button type="button" className="ui-btn ui-btn-icon" onClick={this.onSaveToLibrary(pack.uuid)}
@@ -193,6 +316,31 @@ export class PackLibrarySimple extends PackLibrary {
                 })}
             </ol>}
         </section>;
+    }
+
+    /** Sort by title, and, once the order shown is not the device's, save it or go back. */
+    renderDeviceOrderBar(shown) {
+        const { t } = this.props;
+        const changed = !sameOrder(shown, this.state.device.packs);
+        const saving = this.state.savingOrder;
+        return <div className={`simple-device-order ${changed ? 'changed' : ''}`} role={changed ? 'status' : undefined}>
+            {changed
+                ? <>
+                    <span className="simple-device-order-note">{t(saving ? 'simpleLibrary.device.order.saving' : 'simpleLibrary.device.order.changed')}</span>
+                    <button type="button" className="ui-btn ui-btn-primary" onClick={this.onSaveDeviceOrder} disabled={saving} aria-busy={saving}>
+                        {t('simpleLibrary.device.order.save')}
+                    </button>
+                    <button type="button" className="ui-btn" onClick={this.onCancelDeviceOrder} disabled={saving}>
+                        {t('simpleLibrary.device.order.cancel')}
+                    </button>
+                </>
+                : <>
+                    <span className="simple-device-order-note">{t('simpleLibrary.device.order.hint')}</span>
+                    <button type="button" className="ui-btn" onClick={this.onSortDeviceByTitle}>
+                        {t('simpleLibrary.device.order.byTitle')}
+                    </button>
+                </>}
+        </div>;
     }
 
     renderCard(item) {
