@@ -11,6 +11,10 @@ About this fork
 
 ## Changes in this version (STUdio for Lunii Pack)
 
+**0.4.6** — reordering the Lunii's stories, in the simple library, no longer re-reads the whole
+Lunii after each move: stories can be dragged, given a position number or sorted by title, and the
+new order is written in one go with "Save the order" ("Cancel" goes back to the Lunii's order).
+
 **0.4.5** — YouTube import: STUdio installs yt-dlp, ffmpeg and Deno itself on first use (one-time
 download from their official pages, checked, into `.studio/tools`, with its progress in the
 dialog): no Python or Lunii Pack needed any more; yt-dlp updates itself weekly. The Windows

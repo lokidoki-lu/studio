@@ -11,6 +11,11 @@
 
 ## Évolutions de cette version (STUdio pour Lunii Pack)
 
+**0.4.6** — changer l'ordre des histoires de la Lunii, dans la bibliothèque simple, ne relit plus
+toute la Lunii à chaque déplacement : on peut glisser les histoires, taper leur place ou les trier par
+titre, et le nouvel ordre est écrit en une fois avec « Enregistrer l'ordre » (« Annuler » revient à
+l'ordre de la Lunii).
+
 **0.4.5** — import YouTube : STUdio installe lui-même yt-dlp, ffmpeg et Deno à la première
 utilisation (téléchargement unique depuis leurs pages officielles, vérifié, dans `.studio\tools`,
 avec la progression dans la fenêtre), plus besoin de Python ni de Lunii Pack ; yt-dlp se met à
