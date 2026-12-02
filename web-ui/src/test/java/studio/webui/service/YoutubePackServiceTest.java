@@ -180,8 +180,11 @@ class YoutubePackServiceTest {
                     }
                 },
                 tmp.resolve("work"), (ms, cancelled) -> sleeper.pause(ms, cancelled), List.of());
-        s.pauseMinMillis = 1;
-        s.pauseMaxMillis = 2;
+        // The sleeper is a stand-in: no real wait. Long enough that the conversion made meanwhile
+        // never takes the whole pause, which would then be skipped (and the tests that cancel or
+        // hold a creation from the sleeper would never get the chance)
+        s.pauseMinMillis = 60_000;
+        s.pauseMaxMillis = 60_000;
         return s;
     }
 
