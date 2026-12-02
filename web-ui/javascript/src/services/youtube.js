@@ -11,9 +11,35 @@ import {apiFetch, handleJsonOrError} from "../utils/fetch";
  * backend; the dialog starts it, then polls its state.
  */
 
-// {ready, ytDlp, ytDlpVersion, ffmpeg, jsRuntime, message, voices, defaultVoice, bitrates, ...}
+// {ready, ytDlp, ytDlpVersion, ffmpeg, jsRuntime, message, install, voices, defaultVoice, bitrates, ...}
 export const fetchYoutubeTools = (refresh) => {
     return apiFetch('/api/youtube/tools' + (refresh ? '?refresh=true' : ''))
+        .then(handleJsonOrError);
+};
+
+// STUdio downloads yt-dlp, ffmpeg and Deno itself: all the missing ones, or the given ones
+// ("ytDlp", "ffmpeg", "deno"). Answers the state of the installation, which runs in the backend.
+export const installYoutubeTools = (tools) => {
+    return apiFetch('/api/youtube/tools/install', {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(tools ? {tools} : {})
+    })
+        .then(handleJsonOrError);
+};
+
+// {running, step, done, total, installed, queued, error, directory, available}
+export const fetchYoutubeToolsInstall = () => {
+    return apiFetch('/api/youtube/tools/install')
+        .then(handleJsonOrError);
+};
+
+export const cancelYoutubeToolsInstall = () => {
+    return apiFetch('/api/youtube/tools/install/cancel', {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: "{}"
+    })
         .then(handleJsonOrError);
 };
 

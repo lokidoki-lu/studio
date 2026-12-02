@@ -3,6 +3,21 @@
 STUDIO_PATH="`dirname \"$0\"`"
 DOT_STUDIO="$HOME/.studio"
 
+# STUdio needs Java 11 or later; an older one stops with an obscure "Improperly specified VM option"
+if ! command -v java >/dev/null 2>&1; then
+    echo "Java est introuvable. STUdio a besoin de Java 11 ou plus récent (Java 21 conseillé) : https://adoptium.net/fr/" >&2
+    exit 1
+fi
+JAVA_VERSION=`java -version 2>&1 | awk -F'"' '/ version /{print $2; exit}'`
+JAVA_MAJOR=`echo "$JAVA_VERSION" | awk -F'[._+-]' '{ if ($1 == "1") print $2; else print $1 }'`
+case "$JAVA_MAJOR" in
+    ''|*[!0-9]*) ;;    # a version this script cannot read: STUdio is started anyway
+    *) if [ "$JAVA_MAJOR" -lt 11 ]; then
+           echo "Ce Java est trop ancien (version $JAVA_VERSION, `command -v java`) : STUdio a besoin de Java 11 ou plus récent (Java 21 conseillé) : https://adoptium.net/fr/" >&2
+           exit 1
+       fi ;;
+esac
+
 # Make sure the .studio subdirectories exist
 if [ ! -d $DOT_STUDIO/agent ]; then mkdir -p $DOT_STUDIO/agent; fi
 if [ ! -d $DOT_STUDIO/db ]; then mkdir -p $DOT_STUDIO/db; fi

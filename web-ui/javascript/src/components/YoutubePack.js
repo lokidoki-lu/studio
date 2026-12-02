@@ -10,7 +10,7 @@ import {withTranslation} from "react-i18next";
 import {toast} from "react-toastify";
 
 import {actionRefreshLibrary} from "../actions";
-import {fetchYoutubeTools, startYoutubePack, fetchYoutubeJob, fetchCurrentYoutubeJob, cancelYoutubePack, fetchYoutubeSource} from "../services/youtube";
+import {fetchYoutubeTools, installYoutubeTools, fetchYoutubeToolsInstall, cancelYoutubeToolsInstall, startYoutubePack, fetchYoutubeJob, fetchCurrentYoutubeJob, cancelYoutubePack, fetchYoutubeSource} from "../services/youtube";
 import {BITRATES, IMAGE_STYLES, imageStyleSampleUrl, setImageStyle, defaultForm, formProblem, buildPreviewRequest, buildPackRequest,
     previewFromResult, keptVideos, previewProblem, coverOf, MAX_COVER_BYTES, thumbnailUrl, formatDuration, isPreviewJob, isRunning, progressPercent, lastLines,
     EDIT_EVENT, formFromSource, previewFromSource, mergePreview, appendLinks, parseLinks,
@@ -27,6 +27,18 @@ const voiceLabel = (t, value) => {
 };
 
 const POLL_MILLIS = 1000;
+
+// The names of the programs STUdio installs itself, as the API calls them
+const TOOL_LABELS = {ytDlp: 'yt-dlp', ffmpeg: 'ffmpeg', deno: 'Deno'};
+const megabytes = (bytes) => Math.round((bytes || 0) / (1024 * 1024));
+
+// The installation of the tools, in percent of the program being downloaded
+export const installPercent = (install) => {
+    if (!install || !(install.total > 0)) {
+        return 0;
+    }
+    return Math.max(0, Math.min(100, Math.round(100 * install.done / install.total)));
+};
 // Successive failures to reach the backend before the button stops following the creation
 export const MAX_POLL_FAILURES = 15;
 
@@ -59,8 +71,16 @@ export class YoutubePack extends React.Component {
             editing: null,
             loadingSource: false,
             // Links to add to the preview
-            moreLinks: ''
+            moreLinks: '',
+            // The installation of yt-dlp, ffmpeg and Deno by STUdio: its state, or null
+            install: null,
+            installError: null
         };
+        this.installTimer = null;
+        this.installPollFailures = 0;
+        // The missing tools are installed without asking once per page: the user opened the
+        // dialog to make a pack, which needs them
+        this.autoInstallTried = false;
         // The running preview adds its stories to the current preview instead of replacing it
         this.merging = false;
         this.audio = null;
@@ -146,6 +166,7 @@ export class YoutubePack extends React.Component {
         window.removeEventListener(EDIT_EVENT, this.onEditEvent);
         this.stopFollowing();
         this.stopSpeaking();
+        clearTimeout(this.installTimer);
     }
 
     follow = () => {
@@ -287,6 +308,7 @@ export class YoutubePack extends React.Component {
                     // Defaults from the backend for the fields the user has not changed
                     form: {...defaultForm(tools), ...state.touched}
                 }));
+                this.onTools(tools);
             })
             .catch(e => {
                 if (this.unmounted || request !== this.toolsRequest) {
@@ -295,6 +317,86 @@ export class YoutubePack extends React.Component {
                 console.error('failed to check yt-dlp and ffmpeg', e);
                 this.setState({checking: false, toolsError: this.errorOf(e)});
             });
+    };
+
+    // An installation under way is followed; missing tools are installed when STUdio can
+    onTools = (tools) => {
+        const install = tools && tools.install;
+        if (!install) {
+            return;
+        }
+        if (install.running) {
+            if (!this.installTimer) {
+                this.setState({install});
+                this.followInstall();
+            }
+            return;
+        }
+        const available = Array.isArray(install.available) ? install.available : [];
+        if (!tools.ready && available.length > 0 && !this.autoInstallTried && this.state.open) {
+            this.autoInstallTried = true;
+            this.installTools(null);
+        }
+    };
+
+    installTools = (which) => {
+        this.setState({installError: null, install: {running: true, step: null, done: 0, total: -1}});
+        installYoutubeTools(which)
+            .then(install => {
+                if (this.unmounted) {
+                    return;
+                }
+                this.setState({install});
+                this.followInstall();
+            })
+            .catch(e => {
+                if (this.unmounted) {
+                    return;
+                }
+                console.error('failed to install the YouTube tools', e);
+                this.setState({install: null, installError: this.errorOf(e)});
+            });
+    };
+
+    followInstall = () => {
+        clearTimeout(this.installTimer);
+        this.installTimer = setTimeout(() => {
+            fetchYoutubeToolsInstall()
+                .then(install => {
+                    if (this.unmounted) {
+                        return;
+                    }
+                    this.installPollFailures = 0;
+                    if (install.running) {
+                        this.setState({install});
+                        this.followInstall();
+                        return;
+                    }
+                    this.installTimer = null;
+                    this.setState({install: null, installError: install.error || null});
+                    if (!install.error) {
+                        toast.success(this.props.t('youtubePack.install.done'));
+                    }
+                    this.checkTools(true);
+                })
+                .catch(e => {
+                    if (this.unmounted) {
+                        return;
+                    }
+                    this.installPollFailures += 1;
+                    if (this.installPollFailures >= MAX_POLL_FAILURES) {
+                        this.installTimer = null;
+                        this.installPollFailures = 0;
+                        this.setState({install: null, installError: this.errorOf(e)});
+                    } else {
+                        this.followInstall();
+                    }
+                });
+        }, POLL_MILLIS);
+    };
+
+    onCancelInstall = () => {
+        cancelYoutubeToolsInstall().catch(e => console.error('failed to cancel the installation', e));
     };
 
     errorOf = (e) => {
@@ -566,9 +668,30 @@ export class YoutubePack extends React.Component {
             });
     };
 
+    renderInstall(install) {
+        const { t } = this.props;
+        const percent = installPercent(install);
+        const tool = TOOL_LABELS[install.step] || install.step;
+        return <div className="youtube-pack-install" role="status">
+            <p><strong>{tool ? t('youtubePack.install.running', { tool }) : t('youtubePack.install.preparing')}</strong></p>
+            <div className="youtube-pack-progress running" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+                <div className="youtube-pack-progress-bar" style={{width: `${percent}%`}} />
+                <span className="youtube-pack-progress-label">
+                    {install.total > 0 ? t('youtubePack.install.size', { done: megabytes(install.done), total: megabytes(install.total) }) : ''}
+                </span>
+            </div>
+            <p className="youtube-pack-detail">{t('youtubePack.install.hint')}</p>
+            <button type="button" className="ui-btn" onClick={this.onCancelInstall}>{t('youtubePack.install.cancel')}</button>
+        </div>;
+    }
+
     renderTools() {
         const { t } = this.props;
-        const { tools, toolsError, checking } = this.state;
+        const { tools, toolsError, checking, install, installError } = this.state;
+        if (install && install.running) {
+            return this.renderInstall(install);
+        }
+        const available = (tools && tools.install && Array.isArray(tools.install.available)) ? tools.install.available : [];
         if (checking && !tools) {
             return <p className="youtube-pack-checking">{t('youtubePack.checking')}</p>;
         }
@@ -586,11 +709,23 @@ export class YoutubePack extends React.Component {
                     {!tools.ffmpeg && <li>{t('youtubePack.missingFfmpeg')}</li>}
                 </ul>
                 {tools.message && <p className="youtube-pack-detail">{tools.message}</p>}
+                {installError && <p>{t('youtubePack.install.failed', { message: installError })}</p>}
+                {available.length > 0 &&
+                    <button type="button" className="ui-btn youtube-pack-install-button" onClick={() => this.installTools(null)}>
+                        {installError ? t('youtubePack.install.retry') : t('youtubePack.install.button')}
+                    </button>}
                 <button type="button" className="ui-btn" disabled={checking} onClick={() => this.checkTools(true)}>{t('youtubePack.recheck')}</button>
             </div>;
         }
         if (tools && !tools.jsRuntime) {
-            return <p className="youtube-pack-hint">{t('youtubePack.noJsRuntime')}</p>;
+            return <div className="youtube-pack-hint">
+                <p>{t('youtubePack.noJsRuntime')}</p>
+                {installError && <p>{t('youtubePack.install.failed', { message: installError })}</p>}
+                {available.includes('deno') &&
+                    <button type="button" className="ui-btn youtube-pack-install-button" onClick={() => this.installTools(['deno'])}>
+                        {t('youtubePack.install.deno')}
+                    </button>}
+            </div>;
         }
         return null;
     }
@@ -833,7 +968,7 @@ export class YoutubePack extends React.Component {
             ];
         } else {
             content = <div>{this.renderTools()}{this.renderForm()}</div>;
-            const ready = !!tools && tools.ready === true;
+            const ready = !!tools && tools.ready === true && !(this.state.install && this.state.install.running);
             buttons = [
                 { label: t('youtubePack.close'), onClick: this.onClose },
                 { label: starting ? t('youtubePack.starting') : t('youtubePack.preview.analyse'), onClick: this.onAnalyse,

@@ -522,6 +522,66 @@ class YoutubePackServiceTest {
     }
 
     @Test
+    void studiosOwnCopiesOfTheToolsComeFirst() throws Exception {
+        Path toolsDir = tmp.resolve("tools");
+        YoutubeToolsInstaller installer = new YoutubeToolsInstaller(toolsDir, "Windows 11", "amd64",
+                new YoutubeToolsInstaller.Downloader() {
+                    @Override
+                    public String text(java.net.URI uri) throws IOException {
+                        throw new IOException("offline");
+                    }
+
+                    @Override
+                    public void download(java.net.URI uri, java.io.OutputStream out, YoutubeToolsInstaller.Progress progress,
+                                         java.util.function.BooleanSupplier cancelled) throws IOException {
+                        throw new IOException("offline");
+                    }
+                });
+        String myYtDlp = toolsDir.resolve("yt-dlp.exe").toString();
+        String myFfmpeg = toolsDir.resolve("ffmpeg").resolve("ffmpeg.exe").toString();
+        YoutubePackService.CommandRunner runner = (cmd, sink, timeout, cancelled) -> {
+            commands.add(cmd);
+            if (cmd.get(0).equals(myYtDlp) && cmd.contains("--version")) {
+                sink.line("2026.12.01", false);
+                return 0;
+            }
+            if (cmd.get(0).equals(myFfmpeg) && cmd.contains("-version")) {
+                return 0;
+            }
+            return 1;    // no Python, nothing on the PATH
+        };
+        YoutubePackService service = new YoutubePackService(runner, List.of("python"), id -> List.of(), (t, e, v) -> null,
+                null, tmp.resolve("work"), (ms, c) -> { }, List.of(), installer);
+
+        YoutubePackService.Tools none = service.tools(true);
+        assertFalse(none.ready());
+        assertFalse(none.problem().contains("Lunii Pack"), none.problem());
+        JsonObject install = service.installStatus(none);
+        assertEquals(new JsonArray().add("ytDlp").add("ffmpeg").add("deno"), install.getJsonArray("available"));
+        assertFalse(install.getBoolean("running"));
+
+        Files.createDirectories(toolsDir.resolve("ffmpeg"));
+        Files.writeString(Paths.get(myYtDlp), "exe");
+        Files.writeString(Paths.get(myFfmpeg), "exe");
+        YoutubePackService.Tools mine = service.tools(true);
+        assertTrue(mine.ready());
+        assertEquals(List.of(myYtDlp), mine.ytDlp);
+        assertEquals("2026.12.01", mine.ytDlpVersion);
+        assertEquals(myFfmpeg, mine.ffmpeg);
+        assertTrue(commands.stream().noneMatch(c -> c.contains("-c") && commands.indexOf(c) > 3),
+                "Python is not asked once STUdio's yt-dlp answers");
+        assertEquals(new JsonArray().add("deno"), service.installStatus(mine).getJsonArray("available"));
+
+        Files.createDirectories(toolsDir.resolve("deno"));
+        Files.writeString(toolsDir.resolve("deno").resolve("deno.exe"), "exe");
+        YoutubePackService.Tools withDeno = service.tools(true);
+        assertEquals(List.of("deno:" + toolsDir.resolve("deno").resolve("deno.exe")), withDeno.jsRuntimes);
+        assertTrue(service.installStatus(withDeno).getJsonArray("available").isEmpty());
+        YoutubePackException nothing = assertThrows(YoutubePackException.class, () -> service.install(Set.of()));
+        assertEquals(YoutubePackException.Code.INVALID_REQUEST, nothing.getCode());
+    }
+
+    @Test
     void packWithoutVoicesWhenNoneWorks() throws Exception {
         voiceWorks = false;
         metadata.put("https://www.youtube.com/watch?v=fffffffffff", entry("fffffffffff", "Seule", 100));

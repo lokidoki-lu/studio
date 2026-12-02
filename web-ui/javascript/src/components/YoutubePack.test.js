@@ -16,7 +16,8 @@ import {act} from 'react-dom/test-utils';
 import {toast} from 'react-toastify';
 
 import {YoutubePack, MAX_POLL_FAILURES} from './YoutubePack';
-import {fetchYoutubeTools, fetchYoutubeJob, fetchCurrentYoutubeJob, startYoutubePack, fetchYoutubeSource} from '../services/youtube';
+import {fetchYoutubeTools, fetchYoutubeJob, fetchCurrentYoutubeJob, startYoutubePack, fetchYoutubeSource,
+    installYoutubeTools, fetchYoutubeToolsInstall} from '../services/youtube';
 import {requestYoutubeEdit} from '../utils/youtube';
 import {speakTitle} from '../utils/titleAssets';
 
@@ -24,6 +25,9 @@ jest.mock('react-toastify', () => ({toast: {success: jest.fn(), error: jest.fn()
 jest.mock('../actions', () => ({actionRefreshLibrary: () => ({type: 'TEST'})}));
 jest.mock('../services/youtube', () => ({
     fetchYoutubeTools: jest.fn(),
+    installYoutubeTools: jest.fn(),
+    fetchYoutubeToolsInstall: jest.fn(),
+    cancelYoutubeToolsInstall: jest.fn(),
     startYoutubePack: jest.fn(),
     fetchYoutubeJob: jest.fn(),
     fetchCurrentYoutubeJob: jest.fn(),
@@ -59,6 +63,8 @@ beforeEach(() => {
     fetchCurrentYoutubeJob.mockReset();
     startYoutubePack.mockReset();
     fetchYoutubeSource.mockReset();
+    installYoutubeTools.mockReset();
+    fetchYoutubeToolsInstall.mockReset();
     speakTitle.mockReset();
 });
 
@@ -381,5 +387,50 @@ describe('YouTube button', () => {
         // The other tab's job is not followed: its result would replace the preview being edited
         expect(fetchCurrentYoutubeJob).toHaveBeenCalledTimes(1);
         expect(component().state.startError).toContain('youtubePack.errors.BUSY');
+    });
+
+    it('installs the missing tools itself when the dialog opens, and shows how it goes', async () => {
+        fetchCurrentYoutubeJob.mockResolvedValue(null);
+        const missing = {ready: false, ytDlp: false, ffmpeg: false, install: {running: false, available: ['ytDlp', 'ffmpeg', 'deno']}};
+        fetchYoutubeTools.mockResolvedValue(missing);
+        installYoutubeTools.mockResolvedValue({running: true, step: 'ytDlp', done: 0, total: -1});
+        fetchYoutubeToolsInstall.mockResolvedValue({running: true, step: 'ffmpeg', done: 100 * 1024 * 1024, total: 200 * 1024 * 1024});
+        const {component} = await mount();
+        act(() => { container.querySelector('.youtube-pack-button').click(); });
+        await flush();
+        expect(installYoutubeTools).toHaveBeenCalledWith(null);
+        await tick();
+        const install = container.querySelector('.youtube-pack-install');
+        expect(install.textContent).toContain('youtubePack.install.running {"tool":"ffmpeg"}');
+        expect(install.querySelector('[role="progressbar"]').getAttribute('aria-valuenow')).toBe('50');
+
+        fetchYoutubeToolsInstall.mockResolvedValue({running: false, installed: ['ytDlp', 'ffmpeg', 'deno'], error: null});
+        fetchYoutubeTools.mockResolvedValue({ready: true, jsRuntime: true, install: {running: false, available: []}});
+        await tick();
+        expect(fetchYoutubeTools).toHaveBeenLastCalledWith(true);
+        expect(toast.success).toHaveBeenCalledWith('youtubePack.install.done');
+        expect(container.querySelector('.youtube-pack-install')).toBeNull();
+        expect(component().state.tools.ready).toBe(true);
+    });
+
+    it('says why the installation failed, offers to try again, and does not retry alone', async () => {
+        fetchCurrentYoutubeJob.mockResolvedValue(null);
+        const missing = {ready: false, ytDlp: false, ffmpeg: true, install: {running: false, available: ['ytDlp']}};
+        fetchYoutubeTools.mockResolvedValue(missing);
+        installYoutubeTools.mockResolvedValue({running: true, step: 'ytDlp', done: 0, total: -1});
+        fetchYoutubeToolsInstall.mockResolvedValue({running: false, installed: [], error: 'yt-dlp : GitHub injoignable'});
+        await mount();
+        act(() => { container.querySelector('.youtube-pack-button').click(); });
+        await flush();
+        await tick();
+        await flush();
+        const box = container.querySelector('.youtube-pack-error');
+        expect(box.textContent).toContain('GitHub injoignable');
+        expect(installYoutubeTools).toHaveBeenCalledTimes(1);
+        const retry = box.querySelector('.youtube-pack-install-button');
+        expect(retry.textContent).toBe('youtubePack.install.retry');
+        act(() => { retry.click(); });
+        await flush();
+        expect(installYoutubeTools).toHaveBeenCalledTimes(2);
     });
 });

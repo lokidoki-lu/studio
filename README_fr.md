@@ -11,6 +11,11 @@
 
 ## Évolutions de cette version (STUdio pour Lunii Pack)
 
+**0.4.5** — import YouTube : STUdio installe lui-même yt-dlp, ffmpeg et Deno à la première
+utilisation (téléchargement unique depuis leurs pages officielles, vérifié, dans `.studio\tools`,
+avec la progression dans la fenêtre), plus besoin de Python ni de Lunii Pack ; yt-dlp se met à
+jour chaque semaine. Le lanceur Windows dit clairement quand Java est absent ou trop ancien.
+
 **0.4.4** — import YouTube : aperçu des histoires avant la création du pack (titres à corriger et
 à écouter, histoires à retirer, déplacer ou ajouter), choix de la couverture, une vidéo ouverte
 depuis une playlist prend toute la playlist, et un pack créé depuis YouTube se modifie et se met à

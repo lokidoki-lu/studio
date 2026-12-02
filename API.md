@@ -278,15 +278,30 @@ in a UTF-8 file, never on a command line; each run is killed after the time limi
 request rules as above (`Host`/`Origin` checked, `POST` in JSON only, body ≤ 1 MiB). The creation
 runs in the background, one at a time; the library dialog polls its state.
 
-**What it needs.** `yt-dlp` and `ffmpeg`:
+**What it needs.** `yt-dlp` and `ffmpeg`, which STUdio can install itself (see below):
 
-- yt-dlp is looked for as a Python module first, with the same interpreters as the spoken titles
-  (`-Dstudio.tts.python=<python.exe>`, then `STUDIO_TTS_PYTHON`, then `python` / `python3`): Lunii
-  Pack's virtual environment has it. Otherwise a `yt-dlp` program (`-Dstudio.youtube.ytdlp=<path>`,
-  or on the `PATH`).
-- ffmpeg: `-Dstudio.youtube.ffmpeg=<path>`, or `ffmpeg` on the `PATH`.
-- Deno, Node or Bun, found beside that Python or on the `PATH`, are handed to yt-dlp
-  (`--js-runtimes`): YouTube's protections need one of them.
+- yt-dlp: STUdio's own copy (`~/.studio/tools/yt-dlp[.exe]`) first, unless
+  `-Dstudio.youtube.ytdlp=<path>` is given; then a Python module, with the same interpreters as the
+  spoken titles (`-Dstudio.tts.python=<python.exe>`, then `STUDIO_TTS_PYTHON`, then `python` /
+  `python3`); then a `yt-dlp` program (`-Dstudio.youtube.ytdlp=<path>`, or on the `PATH`).
+  STUdio's copy is updated (`yt-dlp -U`) at the start of a creation once a week.
+- ffmpeg: STUdio's own copy (`~/.studio/tools/ffmpeg/`) unless `-Dstudio.youtube.ffmpeg=<path>` is
+  given, then that path or `ffmpeg` on the `PATH`.
+- Deno, Node or Bun (STUdio's Deno, `~/.studio/tools/deno/`, then beside that Python or on the
+  `PATH`) are handed to yt-dlp (`--js-runtimes`): YouTube's protections need one of them.
+
+**Installing the tools.** `POST /api/youtube/tools/install` (body `{"tools": ["ytDlp", "ffmpeg",
+"deno"]}`, or `{}` for all the missing ones) downloads them in the background into
+`~/.studio/tools` (`-Dstudio.youtube.toolsDir=<folder>` to change it), from their official GitHub
+releases, each checked against its published SHA-256: yt-dlp's standalone program, the ffmpeg
+builds of the yt-dlp project (Windows x64 only: elsewhere, use the system's package manager), and
+Deno. `202` with the state; `409 BUSY` while a creation or another installation runs; `400` when
+there is nothing to install. `GET /api/youtube/tools/install` →
+`{"running", "step": "ffmpeg", "done": <bytes>, "total": <bytes or -1>, "installed": [...],
+"queued": [...], "error": <message or null>, "directory", "available": [...]}`;
+`POST /api/youtube/tools/install/cancel` stops it. `GET /api/youtube/tools` carries the same state
+as `install`; `install.available` lists the missing tools STUdio can install on this system. The
+dialog starts the installation by itself when it opens and tools are missing.
 
 **What it sends out.** yt-dlp downloads from YouTube. With `sponsorBlock`, each video id is sent to
 `sponsor.ajay.app`. Titles are spoken by `/api/tts`'s engines (the online voice sends the text to
@@ -296,7 +311,7 @@ Microsoft).
 
 ```json
 {"ready": true, "ytDlp": true, "ytDlpVersion": "2026.11.23", "ffmpeg": true, "jsRuntime": true,
- "message": null, "voices": […], "defaultVoice": "fr-FR-DeniseNeural", "bitrates": [48, 64, 96, 128],
+ "message": null, "install": {"running": false, "available": [], …}, "voices": […], "defaultVoice": "fr-FR-DeniseNeural", "bitrates": [48, 64, 96, 128],
  "defaultBitrate": 96, "defaultMenuSize": 10, "defaultMaxVideos": 50, "maxLinks": 20,
  "imageStyles": ["color", "gray", "drawing", "negative"], "defaultImageStyle": "color"}
 ```
