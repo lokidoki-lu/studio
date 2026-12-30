@@ -74,3 +74,11 @@ test('resolves with false, and shows the error, when the upload fails (400, STUd
     // No refresh of a library that did not change
     expect(dispatch).not.toHaveBeenCalled();
 });
+
+test('a pack in the Lunii format that is not their creation is not sent again, without an error', async () => {
+    libraryService.uploadToLibrary.mockReset();
+    libraryService.uploadToLibrary.mockRejectedValue(Object.assign(new Error('format Lunii'), { code: 'HOMEMADE_CONFIRMATION_REQUIRED' }));
+    await expect(actionUploadToLibrary(null, 'a.zip', {}, t, () => Promise.resolve(false))(jest.fn())).resolves.toBe(false);
+    expect(libraryService.uploadToLibrary).toHaveBeenCalledTimes(1);
+    expect(toast.dismiss).toHaveBeenCalledWith('toast-id');
+});

@@ -12,6 +12,7 @@ import studio.core.v1.model.Asset;
 import studio.core.v1.model.AudioAsset;
 import studio.core.v1.model.ImageAsset;
 import studio.core.v1.model.StoryPack;
+import studio.core.v1.model.enriched.EnrichedPackMetadata;
 import studio.core.v1.reader.archive.ArchiveStoryPackReader;
 import studio.core.v1.reader.fs.FsStoryPackReader;
 import studio.core.v1.writer.archive.ArchiveStoryPackWriter;
@@ -90,7 +91,15 @@ public final class StreamingPackConversion {
      * @return the uuid of the pack
      */
     public static String fsToArchive(Path fsFolder, OutputStream out) throws IOException {
+        return fsToArchive(fsFolder, out, null);
+    }
+
+    /** Same, giving the pack a title, which an FS pack does not hold ({@code null} for none). */
+    public static String fsToArchive(Path fsFolder, OutputStream out, String title) throws IOException {
         FsStoryPackReader.OpenedFsPack opened = new FsStoryPackReader().open(fsFolder);
+        if (title != null) {
+            opened.getPack().setEnriched(new EnrichedPackMetadata(title, null));
+        }
         new ArchiveStoryPackWriter().write(opened.getPack(), out, new FsAssetSource(opened));
         return opened.getPack().getUuid();
     }

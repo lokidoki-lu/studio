@@ -186,6 +186,15 @@ public class DatabaseMetadataService {
         return uuid != null && cachedOfficialDatabase.containsKey(uuid.toLowerCase(Locale.ROOT));
     }
 
+    /**
+     * Whether an official pack has a UUID ending like {@code shortId} (8 hexadecimal digits): the
+     * name of its folder on a Lunii, which is all some copies of a pack folder keep of its UUID.
+     */
+    public boolean isOfficialShortId(String shortId) {
+        String end = shortId.toLowerCase(Locale.ROOT);
+        return cachedOfficialDatabase.keySet().stream().anyMatch(uuid -> uuid.endsWith(end));
+    }
+
     /** Whether the official database holds anything at all (it is empty until a first download succeeds). */
     public boolean isOfficialDatabaseAvailable() {
         return !cachedOfficialDatabase.isEmpty();

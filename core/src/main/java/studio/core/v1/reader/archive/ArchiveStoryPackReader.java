@@ -98,7 +98,7 @@ public class ArchiveStoryPackReader {
      * Windows with Java 11 is not UTF-8. Such a file is not valid UTF-8 as soon as it has an accented
      * character, so it is decoded as windows-1252 instead of being mangled.
      */
-    private static JsonObject parseJson(byte[] json) throws IOException {
+    public static JsonObject parseJson(byte[] json) throws IOException {
         String text;
         try {
             text = StandardCharsets.UTF_8.newDecoder()
@@ -122,7 +122,7 @@ public class ArchiveStoryPackReader {
      * slashes, but archives re-zipped on Windows by some tools store {@code assets\x.mp3}: the
      * asset is there, and must not be reported missing because of the separator.
      */
-    static String normalizeEntryName(String name) {
+    public static String normalizeEntryName(String name) {
         return name == null ? "" : name.replace('\\', '/');
     }
 

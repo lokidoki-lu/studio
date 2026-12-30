@@ -44,7 +44,8 @@ export const fetchLibraryPackEntry = async (path, entry, purpose) => {
     return resp.blob();
 };
 
-export const uploadToLibrary = async (uuid, path, packData, progressHandler) => {
+/** `homemade`: the user confirmed that a pack in the Lunii's own format is their creation. */
+export const uploadToLibrary = async (uuid, path, packData, progressHandler, homemade = false) => {
     return new Promise((resolve, reject) => {
         let xhr = new XMLHttpRequest();
         if (xhr.upload) {
@@ -89,6 +90,9 @@ export const uploadToLibrary = async (uuid, path, packData, progressHandler) => 
         let formData = new FormData();
         formData.append("uuid", uuid);
         formData.append("path", path);
+        if (homemade) {
+            formData.append("homemade", "true");
+        }
         formData.append("pack", packData);
         xhr.send(formData);
     });

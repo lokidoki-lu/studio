@@ -33,6 +33,7 @@ public final class ApiErrors {
             case FOLDER_STILL_REFERENCED:
             case PACK_INDEX_PENDING:
             case DEVICE_STATE_CHANGED:
+            case HOMEMADE_CONFIRMATION_REQUIRED:
                 return 409;
             case PACK_NOT_ON_DEVICE:
             case LIBRARY_PACK_NOT_FOUND:

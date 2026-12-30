@@ -81,6 +81,8 @@ export class PackLibrary extends React.Component {
                 show: false,
                 data: null
             },
+            // Asked before a pack in the Lunii's own format is imported: {name, settle}
+            homemadeDialog: null,
             // Update status of each device pack the library holds, by lower-case uuid (GET /api/device/updates)
             deviceUpdates: {},
             // Selection of packs, space estimate and send queue (LibrarySendQueue)
@@ -491,6 +493,15 @@ export class PackLibrary extends React.Component {
         this.addPacksToLibrary(files);
     };
 
+    /** Asks whether the pack file `name`, in the Lunii's own format, is the user's creation. */
+    confirmHomemade = (name) => new Promise(settle => this.setState({homemadeDialog: {name, settle}}));
+
+    dismissHomemadeDialog = (confirmed) => () => {
+        const { settle } = this.state.homemadeDialog;
+        this.setState({homemadeDialog: null});
+        settle(confirmed);
+    };
+
     /** One file goes through the single upload as before; several are imported one after the other. */
     addPacksToLibrary = (files) => {
         const { t } = this.props;
@@ -502,9 +513,9 @@ export class PackLibrary extends React.Component {
                 : t('toasts.library.packFilesWrongType', {names: rejected.map(file => file.name).join(', ')}));
         }
         if (accepted.length === 1) {
-            this.props.uploadPackToLibrary(accepted[0].name, accepted[0]);
+            this.props.uploadPackToLibrary(accepted[0].name, accepted[0], this.confirmHomemade);
         } else if (accepted.length > 1) {
-            this.props.uploadPacksToLibrary(accepted);
+            this.props.uploadPacksToLibrary(accepted, this.confirmHomemade);
         }
     };
 
@@ -620,6 +631,17 @@ export class PackLibrary extends React.Component {
                        { label: t('dialogs.shared.yes'), onClick: this.dismissEnrichedDialog(true)}
                    ]}
                    onClose={this.closeEnrichedDialog}
+            />}
+            {this.state.homemadeDialog &&
+            <Modal id="confirm-homemade"
+                   title={t('dialogs.library.homemade.title')}
+                   content={<><p>{t('dialogs.library.homemade.content', {name: this.state.homemadeDialog.name})}</p>
+                       <p>{t('dialogs.library.homemade.official')}</p></>}
+                   buttons={[
+                       { label: t('dialogs.shared.no'), onClick: this.dismissHomemadeDialog(false)},
+                       { label: t('dialogs.library.homemade.confirm'), onClick: this.dismissHomemadeDialog(true)}
+                   ]}
+                   onClose={this.dismissHomemadeDialog(false)}
             />}
             {this.state.confirmConversionDialog.show &&
             <Modal id="ask-confirm-conversion"
@@ -873,8 +895,8 @@ export const mapDispatchToProps = (dispatch, ownProps) => ({
     convertPackInLibrary: (uuid, path, format, allowEnriched, context) => dispatch(actionConvertInLibrary(uuid, path, format, allowEnriched, context, ownProps.t)),
     removeFromLibrary: (path) => dispatch(actionRemoveFromLibrary(path, ownProps.t)),
     removeManyFromLibrary: (paths) => dispatch(actionRemoveManyFromLibrary(paths, ownProps.t)),
-    uploadPackToLibrary: (path, packData) => dispatch(actionUploadToLibrary(null, path, packData, ownProps.t)),
-    uploadPacksToLibrary: (files) => dispatch(actionUploadManyToLibrary(files, ownProps.t)),
+    uploadPackToLibrary: (path, packData, confirmHomemade) => dispatch(actionUploadToLibrary(null, path, packData, ownProps.t, confirmHomemade)),
+    uploadPacksToLibrary: (files, confirmHomemade) => dispatch(actionUploadManyToLibrary(files, ownProps.t, confirmHomemade)),
     verifyConversion: (sourcePath, convertedPath) => verifyConversion(sourcePath, convertedPath),
     estimateOnDevice: (paths, format) => estimateOnDevice(paths, format),
     createPackInEditor: () => dispatch(actionCreatePackInEditor(ownProps.t)),

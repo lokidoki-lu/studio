@@ -734,6 +734,12 @@
       }
     },
     "library": {
+      "homemade": {
+        "title": "Pack au format Lunii",
+        "content": "« {{name}} » est au format Lunii. Est-ce une histoire que vous avez créée ?",
+        "official": "STUdio n'importe pas les packs officiels achetés chez Lunii.",
+        "confirm": "Oui, c'est ma création"
+      },
       "removeFromDevice": {
         "title": "Confirmer la suppression",
         "content": "Supprimer le pack d'histoires de l'appareil ?"

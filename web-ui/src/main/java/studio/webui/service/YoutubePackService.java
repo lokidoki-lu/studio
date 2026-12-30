@@ -226,7 +226,7 @@ public class YoutubePackService {
     long storyReserveBytes = 2L * 1024 * 1024;
 
     /** The service STUdio runs: real programs, the given voice service and library. */
-    public YoutubePackService(TitleVoiceService voices, LibraryService libraryService) {
+    public YoutubePackService(TitleVoiceService voices, LibraryService libraryService, YoutubeToolsInstaller installer) {
         this(new ProcessRunner(defaultTmpRoot().resolve(PROGRAMS_DIR)), TitleVoiceService.defaultPythonCandidates(), new SponsorBlockApi(),
                 (text, engine, voice) -> voices.speak(text, engine, voice).wave,
                 new Library() {
@@ -240,7 +240,7 @@ public class YoutubePackService {
                         return libraryService.addPackFile(name, file.toString());
                     }
                 },
-                defaultTmpRoot(), YoutubePackService::sleep, defaultSearchDirs(), new YoutubeToolsInstaller());
+                defaultTmpRoot(), YoutubePackService::sleep, defaultSearchDirs(), installer);
     }
 
     public YoutubePackService(CommandRunner runner, List<String> pythonCandidates, SponsorBlock sponsorBlock, Speaker speaker,

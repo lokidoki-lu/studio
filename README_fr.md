@@ -11,6 +11,14 @@
 
 ## Évolutions de cette version (STUdio pour Lunii Pack)
 
+**0.4.9** — ajout de ZIP plus tolérant : un ZIP dont l'histoire est dans un sous-dossier est accepté,
+et un ZIP inutilisable est refusé avec la raison (il était ajouté sans jamais apparaître). Les packs
+au format Lunii (fichiers `ni`, `li`, `ri`, `si`) que vous avez créés sont importés, après
+confirmation ; les packs officiels, et les copies chiffrées d'une Lunii V3, sont refusés. Les images
+qui ne font pas 320x240 sont redimensionnées pour la Lunii (firmware 2 et suivants), avec des bandes
+noires au besoin. Les sons M4A, FLAC, Opus… et les images WebP sont convertis avec ffmpeg, que STUdio
+installe lui-même sous Windows (un son M4A était remplacé par un silence).
+
 **0.4.8** — import YouTube plus robuste : quand YouTube bloque ou qu'une vidéo échoue, le pack
 retient les vidéos manquantes et « Compléter le pack » ne télécharge qu'elles ; les vidéos déjà
 téléchargées sont gardées 3 jours après une annulation ou un échec, et reprises sans nouveau
