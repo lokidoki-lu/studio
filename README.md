@@ -11,6 +11,14 @@ About this fork
 
 ## Changes in this version (STUdio for Lunii Pack)
 
+**0.4.9** — more forgiving ZIP import: a ZIP whose story sits in a sub-folder is accepted, and one that
+cannot be used is refused with the reason (it used to be added and never show up). Packs in the
+Lunii's own format (`ni`, `li`, `ri`, `si` files) that you created are imported, once you confirm it;
+official packs, and ciphered copies from a Lunii V3, are refused. Images that are not 320x240 are
+resized for the Lunii (firmware 2 and later), with black bands if needed. M4A, FLAC, Opus… sounds and
+WebP images are converted with ffmpeg, which STUdio installs by itself on Windows (an M4A sound used
+to be replaced by silence).
+
 **0.4.8** — sturdier YouTube import: when YouTube blocks or a video fails, the pack remembers the
 missing videos and "Complete the pack" downloads only them; videos already downloaded are kept for
 3 days after a cancellation or a failure, and picked up without downloading them again. A failed

@@ -323,6 +323,29 @@ public class FsStoryPackReader {
                 && Arrays.equals(riRawContent, 0, CLEARTEXT_RI_BEGINNING.length, CLEARTEXT_RI_BEGINNING, 0, CLEARTEXT_RI_BEGINNING.length);
     }
 
+    /** How the first block of the files of an FS pack is stored. */
+    public enum Cipher {
+        /** In the clear, as in STUdio's library. */
+        NONE,
+        /** With the key shared by every Lunii V1/V2. */
+        COMMON_KEY,
+        /** With the keys of one Lunii (V3), or not an index file at all. */
+        UNKNOWN
+    }
+
+    /** What the content of an ri or si file (not empty) says of the cipher of its pack. */
+    public static Cipher cipherOf(byte[] index) {
+        if (startsLikeIndex(index)) {
+            return Cipher.NONE;
+        }
+        return startsLikeIndex(decipherFirstBlockCommonKey(index)) ? Cipher.COMMON_KEY : Cipher.UNKNOWN;
+    }
+
+    private static boolean startsLikeIndex(byte[] index) {
+        return index.length >= CLEARTEXT_RI_BEGINNING.length
+                && Arrays.equals(index, 0, CLEARTEXT_RI_BEGINNING.length, CLEARTEXT_RI_BEGINNING, 0, CLEARTEXT_RI_BEGINNING.length);
+    }
+
     /** The relative path stored at {@code index} in an ri / si index file, validated. */
     private static String assetPath(byte[] indexContent, int index, String indexName, int stageNode) throws IOException {
         long start = (long) index * ASSET_INDEX_ENTRY_SIZE;

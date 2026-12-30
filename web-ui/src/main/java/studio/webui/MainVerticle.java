@@ -83,6 +83,7 @@ public class MainVerticle extends AbstractVerticle {
 
     private DatabaseMetadataService databaseMetadataService;
     private LibraryService libraryService;
+    private YoutubeToolsInstaller toolsInstaller;
     private EvergreenService evergreenService;
     private IStoryTellerService storyTellerService;
 
@@ -96,7 +97,9 @@ public class MainVerticle extends AbstractVerticle {
         databaseMetadataService.startOfficialDatabaseRefresh();
 
         // Service that manages local library
-        libraryService = new LibraryService(databaseMetadataService);
+        // ffmpeg, for the sounds STUdio cannot read, is installed by the installer of the YouTube tools
+        toolsInstaller = new YoutubeToolsInstaller();
+        libraryService = new LibraryService(databaseMetadataService, new MediaTranscoder(toolsInstaller));
         // Marks the packs of the library that may come from a Lunii, in the background: transfers
         // are refused until it is done
         libraryService.startLibraryCheck();
@@ -290,7 +293,7 @@ public class MainVerticle extends AbstractVerticle {
         router.mountSubRouter("/tts", TitleVoiceController.apiRouter(vertx, titleVoiceService));
 
         // Packs made from YouTube links, in the background
-        router.mountSubRouter("/youtube", YoutubeController.apiRouter(vertx, new YoutubePackService(titleVoiceService, libraryService)));
+        router.mountSubRouter("/youtube", YoutubeController.apiRouter(vertx, new YoutubePackService(titleVoiceService, libraryService, toolsInstaller)));
 
         return router;
     }

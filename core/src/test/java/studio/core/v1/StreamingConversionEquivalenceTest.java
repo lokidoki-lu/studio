@@ -119,10 +119,10 @@ class StreamingConversionEquivalenceTest {
     }
 
     @Test
-    @DisplayName("archive to FS: an image the FS format cannot hold is refused as before")
+    @DisplayName("archive to FS: an RLE image of another size, refused before 0.4.9, is resized")
     void archiveToFsWrongImageSize() throws Exception {
         StreamingFixtures.Archive archive = StreamingFixtures.richArchive(false);
-        // An already RLE-encoded BMP is kept as is, so a wrong size reaches the writer's check
+        // Already RLE-encoded, but not of the size of the screen
         java.awt.image.BufferedImage small = new java.awt.image.BufferedImage(32, 24, java.awt.image.BufferedImage.TYPE_INT_RGB);
         ByteArrayOutputStream png = new ByteArrayOutputStream();
         javax.imageio.ImageIO.write(small, "png", png);
@@ -130,9 +130,15 @@ class StreamingConversionEquivalenceTest {
         Path zip = tmp.resolve("small.zip");
         archive.writeTo(zip);
 
-        Exception legacy = assertThrows(IllegalArgumentException.class, () -> legacyArchiveToFs(zip, Files.createDirectories(tmp.resolve("s1"))));
-        Exception streaming = assertThrows(IllegalArgumentException.class, () -> StreamingPackConversion.archiveToFs(zip, Files.createDirectories(tmp.resolve("s2"))));
-        assertEquals(legacy.getMessage(), streaming.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> legacyArchiveToFs(zip, Files.createDirectories(tmp.resolve("s1"))));
+        Path fs = StreamingPackConversion.archiveToFs(zip, Files.createDirectories(tmp.resolve("s2"))).getProduced();
+        try (java.util.stream.Stream<Path> images = Files.walk(fs.resolve("rf"))) {
+            for (Path image : images.filter(Files::isRegularFile).collect(java.util.stream.Collectors.toList())) {
+                java.nio.ByteBuffer header = java.nio.ByteBuffer.wrap(Files.readAllBytes(image)).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+                assertEquals(320, header.getInt(18));
+                assertEquals(240, header.getInt(22));
+            }
+        }
     }
 
     private Path assertArchiveToFsEquivalent(StreamingFixtures.Archive archive, String name) throws Exception {

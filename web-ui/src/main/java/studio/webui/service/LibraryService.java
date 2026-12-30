@@ -184,8 +184,16 @@ public class LibraryService {
     /** UUIDs of packs that may come from a Lunii: never proof of a pack of the user's own. */
     private final DeviceSourcedPackStore deviceSourced = new DeviceSourcedPackStore();
 
+    /** Puts the ZIPs entering the library in the layout and formats the rest of STUdio reads. */
+    private final ArchiveImport archiveImport;
+
     public LibraryService(DatabaseMetadataService databaseMetadataService) {
+        this(databaseMetadataService, new MediaTranscoder(null));
+    }
+
+    public LibraryService(DatabaseMetadataService databaseMetadataService, MediaTranscoder transcoder) {
         this.databaseMetadataService = databaseMetadataService;
+        this.archiveImport = new ArchiveImport(transcoder, this::luniiPackRefusal);
 
         // Create the local library folder if needed
         File libraryFolder = new File(libraryPath());
@@ -471,7 +479,7 @@ public class LibraryService {
             requireMemoryForRawConversion(packPath);
         }
         return convert(packPath, fromArchive ? "archive" : "FS", "raw", ".pack", "raw",
-                fromArchive ? archiveReader() : fsReader(),
+                fromArchive ? this::readArchive : fsReader(),
                 this::uncompressAssetsIfNeeded,
                 rawWriter(allowEnriched));
     }
@@ -549,7 +557,8 @@ public class LibraryService {
             // grows with the pack. Same files, byte for byte, as the in-memory conversion.
             return convert(packPath, "archive", "FS", null, "fs", (source, target) -> {
                 LOGGER.info("Converting assets if necessary, one at a time");
-                StreamingPackConversion.Result result = StreamingPackConversion.archiveToFs(source, target);
+                StreamingPackConversion.Result result = withReadableMedia(source,
+                        archive -> StreamingPackConversion.archiveToFs(archive, target));
                 return new Converted(result.getUuid(), result.getProduced());
             });
         }
@@ -766,12 +775,29 @@ public class LibraryService {
         Path write(StoryPack pack, Path target) throws Exception;
     }
 
-    private static PackReader archiveReader() {
-        return source -> {
-            try (FileInputStream fis = new FileInputStream(source.toFile())) {
+    private StoryPack readArchive(Path source) throws Exception {
+        return withReadableMedia(source, archive -> {
+            try (FileInputStream fis = new FileInputStream(archive.toFile())) {
                 return new ArchiveStoryPackReader().read(fis);
             }
-        };
+        });
+    }
+
+    private interface ArchiveUse<T> {
+        T apply(Path archive) throws Exception;
+    }
+
+    /**
+     * An archive about to be converted, its sounds and images in formats the converters read. Those
+     * added since 0.4.9 already are; an older one had its M4A sounds silently replaced by a blank.
+     */
+    private <T> T withReadableMedia(Path archive, ArchiveUse<T> use) throws Exception {
+        Path work = createTempDirectory("media-");
+        try {
+            return use.apply(archiveImport.withReadableMedia(archive, work));
+        } finally {
+            deleteQuietly(work);
+        }
     }
 
     private static PackReader binaryReader() {
@@ -1515,6 +1541,15 @@ public class LibraryService {
     }
 
     public boolean addPackFile(String destPath, String uploadedFilePath) {
+        return addPackFile(destPath, uploadedFilePath, false);
+    }
+
+    /**
+     * @param homemadeConfirmed the user said that a pack in the Lunii's own format is their creation;
+     *                          without it, such a pack is refused with HOMEMADE_CONFIRMATION_REQUIRED
+     */
+    public boolean addPackFile(String destPath, String uploadedFilePath, boolean homemadeConfirmed) {
+        Path work = null;
         try {
             // Copy temporary file to local library
             File src = new File(uploadedFilePath);
@@ -1527,6 +1562,14 @@ public class LibraryService {
             if (dest.isDirectory()) {
                 // A pack folder of the same name: not something an upload replaces.
                 return false;
+            }
+            if (destPath.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+                work = createTempDirectory("import-");
+                Path uploaded = src.toPath();
+                src = archiveImport.normalise(uploaded, dest.getName(), homemadeConfirmed, work).toFile();
+                if (!src.toPath().equals(uploaded)) {
+                    Files.deleteIfExists(uploaded);
+                }
             }
             // Before it is in the library: an archive holding the content of a pack that may come
             // from a Lunii (the editor saves it under a new UUID) is no proof of a pack of the user's
@@ -1549,7 +1592,29 @@ public class LibraryService {
         } catch (IOException e) {
             LOGGER.error("Failed to add pack to local library", e);
             throw new RuntimeException(e);
+        } finally {
+            deleteQuietly(work);
         }
+    }
+
+    /**
+     * Why a pack in the Lunii's own format does not enter the library, if it does not. Such a file
+     * may as well be the copy of a pack bought from Lunii: an official pack is refused by its UUID,
+     * or by the 8 digits a pack folder is named after on the Lunii, and so is one already known to
+     * come from a Lunii. While the official packs are not known, nothing can be told apart.
+     */
+    private Optional<String> luniiPackRefusal(String uuid) {
+        if (!isOfficialDatabaseAvailable()) {
+            return Optional.of("il est au format Lunii, et la base des packs officiels n'a pas encore pu être téléchargée."
+                    + " Vérifiez la connexion à Internet, puis réessayez.");
+        }
+        if (isOfficialPack(uuid) || databaseMetadataService.isOfficialShortId(uuid.substring(uuid.length() - 8))) {
+            return Optional.of("c'est un pack officiel de Lunii.");
+        }
+        if (deviceSourced.isMarkedOrUnreadable(uuid)) {
+            return Optional.of("ce pack vient d'une Lunii, et rien ne prouve que vous l'avez créé.");
+        }
+        return Optional.empty();
     }
 
     /**

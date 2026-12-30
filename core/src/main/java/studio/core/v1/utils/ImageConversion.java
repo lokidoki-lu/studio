@@ -10,6 +10,7 @@ import com.jhlabs.image.QuantizeFilter;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReadParam;
 import javax.imageio.ImageReader;
 import javax.imageio.ImageWriteParam;
 import javax.imageio.ImageWriter;
@@ -21,6 +22,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.Iterator;
 
@@ -34,14 +36,28 @@ public class ImageConversion {
     /** Largest width or height accepted for an input image: well above the device's 320x240. */
     public static final int MAX_DIMENSION = 4096;
 
+    /** Size of the Lunii's screen, and of every image of an FS pack. */
+    public static final int DEVICE_WIDTH = 320;
+    public static final int DEVICE_HEIGHT = 240;
+
+    /** Largest width or height read for the device: a photo above {@link #MAX_DIMENSION} is subsampled. */
+    static final int MAX_SOURCE_DIMENSION = 5 * MAX_DIMENSION;
+
     /**
      * Decodes an image, refusing it before decoding when its declared dimensions exceed
      * {@link #MAX_DIMENSION}, and failing with an IOException rather than returning null when no
      * reader understands it.
      */
     static BufferedImage decode(byte[] data) throws IOException {
+        return decode(data, MAX_DIMENSION);
+    }
+
+    private static BufferedImage decode(byte[] data, int maxDimension) throws IOException {
         if (data == null) {
             throw new IOException("No image data");
+        }
+        if (isRLE4Bitmap(data)) {
+            return decodeRLE4(data, maxDimension);
         }
         try (ImageInputStream iis = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
             Iterator<ImageReader> readers = iis == null ? null : ImageIO.getImageReaders(iis);
@@ -53,11 +69,18 @@ public class ImageConversion {
                 reader.setInput(iis, true, true);
                 int width = reader.getWidth(0);
                 int height = reader.getHeight(0);
-                if (width <= 0 || height <= 0 || width > MAX_DIMENSION || height > MAX_DIMENSION) {
+                if (width <= 0 || height <= 0 || width > maxDimension || height > maxDimension) {
                     throw new IOException("Image dimensions not supported: " + width + "x" + height
-                            + " (max " + MAX_DIMENSION + "x" + MAX_DIMENSION + ")");
+                            + " (max " + maxDimension + "x" + maxDimension + ")");
                 }
-                BufferedImage image = reader.read(0);
+                ImageReadParam param = null;
+                int step = (Math.max(width, height) + MAX_DIMENSION - 1) / MAX_DIMENSION;
+                if (step > 1) {
+                    // Never held in full: one pixel in `step` is kept, still far more than the screen shows
+                    param = reader.getDefaultReadParam();
+                    param.setSourceSubsampling(step, step, 0, 0);
+                }
+                BufferedImage image = reader.read(0, param);
                 if (image == null) {
                     throw new IOException("Failed to decode image");
                 }
@@ -67,6 +90,76 @@ public class ImageConversion {
             } finally {
                 reader.dispose();
             }
+        }
+    }
+
+    private static boolean isRLE4Bitmap(byte[] data) {
+        return data.length >= 54 && data[0] == 'B' && data[1] == 'M' && data[28] == 4 && data[29] == 0
+                && data[30] == 2 && data[31] == 0 && data[32] == 0 && data[33] == 0;
+    }
+
+    /**
+     * Decodes a 4-bits / RLE BMP, the Lunii's own image format. Not left to ImageIO: its reader
+     * miscounts the padding of absolute-mode chunks, as its writer does (see {@link #fixRLE4Padding}),
+     * so that it fails or shifts pixels on files that are right.
+     */
+    private static BufferedImage decodeRLE4(byte[] data, int maxDimension) throws IOException {
+        ByteBuffer bmp = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
+        int width = bmp.getInt(18);
+        int height = bmp.getInt(22);
+        if (width <= 0 || height <= 0 || width > maxDimension || height > maxDimension) {
+            throw new IOException("Image dimensions not supported: " + width + "x" + height
+                    + " (max " + maxDimension + "x" + maxDimension + ")");
+        }
+        try {
+            int[] palette = new int[16];
+            int paletteOffset = Math.addExact(14, bmp.getInt(14));
+            int colors = bmp.getInt(46);
+            for (int i = 0; i < (colors > 0 && colors < 16 ? colors : 16); i++) {
+                palette[i] = bmp.getInt(paletteOffset + 4 * i) & 0xffffff;
+            }
+            BufferedImage image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+            if (palette[0] != 0) {
+                // Pixels a file skips have the first color
+                Graphics2D g2d = image.createGraphics();
+                g2d.setColor(new Color(palette[0]));
+                g2d.fillRect(0, 0, width, height);
+                g2d.dispose();
+            }
+            bmp.position(bmp.getInt(10));
+            int x = 0;
+            int y = height - 1;     // Stored from the bottom row up
+            while (bmp.remaining() >= 2 && y >= 0) {
+                int count = bmp.get() & 0xff;
+                int value = bmp.get() & 0xff;
+                if (count == 0 && value == 0) {
+                    x = 0;
+                    y--;
+                } else if (count == 0 && value == 1) {
+                    break;
+                } else if (count == 0 && value == 2) {
+                    x += bmp.get() & 0xff;
+                    y -= bmp.get() & 0xff;
+                } else {
+                    boolean absolute = count == 0;
+                    int pixels = absolute ? value : count;
+                    int pair = value;
+                    for (int i = 0; i < pixels; i++, x++) {
+                        if (absolute && i % 2 == 0) {
+                            pair = bmp.get() & 0xff;
+                        }
+                        if (x < width) {
+                            image.setRGB(x, y, palette[i % 2 == 0 ? pair >> 4 : pair & 0x0f]);
+                        }
+                    }
+                    if (absolute && (pixels + 1) / 2 % 2 == 1 && bmp.hasRemaining()) {
+                        bmp.get();
+                    }
+                }
+            }
+            return image;
+        } catch (RuntimeException e) {
+            throw new IOException("Failed to decode image: " + e, e);
         }
     }
 
@@ -100,8 +193,50 @@ public class ImageConversion {
         return redrawn;
     }
 
+    /**
+     * The image as the Lunii shows it: a 4-bits / RLE BMP of 320x240 pixels. An image of another
+     * size is scaled to fit, centred on black, as the editor does. One already of that size gives
+     * the same bytes as {@link #anyToRLECompressedBitmap}.
+     */
+    public static byte[] anyToDeviceBitmap(byte[] data) throws IOException {
+        return toRLECompressedBitmap(fitToDevice(decode(data, MAX_SOURCE_DIMENSION)));
+    }
+
+    /** {@code image} itself when it is 320x240, otherwise scaled to fit and centred on black. */
+    static BufferedImage fitToDevice(BufferedImage image) {
+        if (image.getWidth() == DEVICE_WIDTH && image.getHeight() == DEVICE_HEIGHT) {
+            return image;
+        }
+        double scale = Math.min((double) DEVICE_WIDTH / image.getWidth(), (double) DEVICE_HEIGHT / image.getHeight());
+        int width = Math.max(1, (int) Math.round(image.getWidth() * scale));
+        int height = Math.max(1, (int) Math.round(image.getHeight() * scale));
+        // Halved until close to the target: a single large reduction would skip most of the pixels
+        BufferedImage current = redrawImage(image);
+        while (current.getWidth() >= 2 * width && current.getHeight() >= 2 * height) {
+            current = scaled(current, current.getWidth() / 2, current.getHeight() / 2);
+        }
+        current = scaled(current, width, height);
+        BufferedImage screen = new BufferedImage(DEVICE_WIDTH, DEVICE_HEIGHT, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g2d = screen.createGraphics();
+        g2d.drawImage(current, (DEVICE_WIDTH - width) / 2, (DEVICE_HEIGHT - height) / 2, null);
+        g2d.dispose();
+        return screen;
+    }
+
+    private static BufferedImage scaled(BufferedImage image, int width, int height) {
+        BufferedImage target = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g2d = target.createGraphics();
+        g2d.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+        g2d.drawImage(image, 0, 0, width, height, null);
+        g2d.dispose();
+        return target;
+    }
+
     public static byte[] anyToRLECompressedBitmap(byte[] data) throws IOException {
-        BufferedImage inputImage = decode(data);
+        return toRLECompressedBitmap(decode(data));
+    }
+
+    private static byte[] toRLECompressedBitmap(BufferedImage inputImage) throws IOException {
         // Redraw image to remove potential alpha channel, and to used indexed colors
         BufferedImage redrawn = redrawIndexedImage(inputImage);
         ByteArrayOutputStream output = new ByteArrayOutputStream();

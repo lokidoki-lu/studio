@@ -21,6 +21,8 @@ public class StoryTellerException extends RuntimeException {
         CONTENT_FOLDER_EXISTS,
         FOLDER_STILL_REFERENCED,
         INVALID_REQUEST,
+        /** A pack in the Lunii's own format is only imported once the user says it is their creation. */
+        HOMEMADE_CONFIRMATION_REQUIRED,
         LIBRARY_PACK_NOT_FOUND,
         /** A {@code .pi.new} left by an interrupted index write blocks every index change. */
         PACK_INDEX_PENDING,

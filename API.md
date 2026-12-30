@@ -21,6 +21,16 @@ route below is under `http://localhost:8080/api/device`. Bodies are JSON.
 - `path` in `addFromLibrary` must be a direct entry of the library (no `..`, no sub-folder, no
   absolute path), otherwise 400.
 
+## Adding a pack to the library
+
+`POST /api/library/upload` (`multipart/form-data`: `path`, the file name in the library, and the file).
+A ZIP is put in STUdio's layout if needed: story in a sub-folder moved to the root, pack in the Lunii's
+own format converted, unreadable sounds and images converted with ffmpeg. The answer can therefore
+take a while. One that cannot be used gets a 400 `INVALID_REQUEST` whose message says why.
+
+A pack in the Lunii's own format gets a 409 `HOMEMADE_CONFIRMATION_REQUIRED` first: send it again with
+the form field `homemade=true` once the user has said it is their creation.
+
 ## Errors
 
 A refused request answers with a status that says what kind of problem it is, and this body:

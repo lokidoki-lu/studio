@@ -142,17 +142,17 @@ class RequestPipelineTest {
         String body = "--" + boundary + "\r\n"
                 + "Content-Disposition: form-data; name=\"uuid\"\r\n\r\nu\r\n"
                 + "--" + boundary + "\r\n"
-                + "Content-Disposition: form-data; name=\"path\"\r\n\r\nuploaded.zip\r\n"
+                + "Content-Disposition: form-data; name=\"path\"\r\n\r\nuploaded.pack\r\n"
                 + "--" + boundary + "\r\n"
-                + "Content-Disposition: form-data; name=\"pack\"; filename=\"uploaded.zip\"\r\n"
+                + "Content-Disposition: form-data; name=\"pack\"; filename=\"uploaded.pack\"\r\n"
                 + "Content-Type: application/octet-stream\r\n\r\nPACK-BYTES\r\n"
                 + "--" + boundary + "--\r\n";
         HttpResponse<String> response = post("/api/library/upload", "multipart/form-data; boundary=" + boundary, body);
         assertEquals(200, response.statusCode(), response.body());
-        assertEquals("PACK-BYTES", Files.readString(studioHome.resolve("library").resolve("uploaded.zip")));
+        assertEquals("PACK-BYTES", Files.readString(studioHome.resolve("library").resolve("uploaded.pack")));
 
         // A refused upload: its temporary file is removed when the request ends
-        post("/api/library/upload", "multipart/form-data; boundary=" + boundary, body.replace("uploaded.zip\r\n--", "../escape.zip\r\n--"));
+        post("/api/library/upload", "multipart/form-data; boundary=" + boundary, body.replace("uploaded.pack\r\n--", "../escape.pack\r\n--"));
         Thread.sleep(200);
         Path uploads = studioHome.resolve("tmp").resolve("file-uploads");
         if (Files.exists(uploads)) {

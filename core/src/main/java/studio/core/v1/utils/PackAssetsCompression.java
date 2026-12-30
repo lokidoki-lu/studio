@@ -13,6 +13,8 @@ import studio.core.v1.model.StoryPack;
 import javax.sound.sampled.AudioFileFormat;
 import javax.sound.sampled.AudioSystem;
 import java.io.ByteArrayInputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.TreeMap;
 import java.util.logging.Logger;
 
@@ -185,15 +187,25 @@ public class PackAssetsCompression {
 
     /**
      * One image as firmware 2.4 wants it: a 4-bits depth / RLE encoded BMP (mime type
-     * {@code image/bmp}). An image that already is one is returned as is.
+     * {@code image/bmp}) of 320x240 pixels. An image that already is one is returned as is; one of
+     * another size is scaled to fit the screen, which the writer would otherwise refuse.
      */
     public static byte[] prepareImageFirmware2dot4(byte[] imageData, String mimeType, String name) throws Exception {
         // Convert to 4-bits depth / RLE encoding BMP
-        if (!"image/bmp".equals(mimeType) || imageData[28] != 0x04 || imageData[30] != 0x02) {
+        if (!"image/bmp".equals(mimeType) || !isDeviceBitmap(imageData)) {
             LOGGER.fine("Converting image asset `" + name + "` into 4-bits/RLE BMP");
-            return ImageConversion.anyToRLECompressedBitmap(imageData);
+            return ImageConversion.anyToDeviceBitmap(imageData);
         }
         return imageData;
+    }
+
+    /** Whether the header is that of a 4-bits depth / RLE encoded BMP of 320x240 pixels. */
+    private static boolean isDeviceBitmap(byte[] bmp) {
+        if (bmp.length < 34 || bmp[28] != 0x04 || bmp[30] != 0x02) {
+            return false;
+        }
+        ByteBuffer header = ByteBuffer.wrap(bmp).order(ByteOrder.LITTLE_ENDIAN);
+        return header.getInt(18) == ImageConversion.DEVICE_WIDTH && header.getInt(22) == ImageConversion.DEVICE_HEIGHT;
     }
 
     /**

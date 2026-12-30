@@ -769,10 +769,26 @@ export const actionLoadSampleInEditor = (t, load = loadSample) => {
  * One pack file into the library. Resolves with true once the library holds it, false otherwise (the
  * toast then says why): it never rejects, so callers that ignore the outcome need no catch.
  */
-export const actionUploadToLibrary = (uuid, path, packData, t) => {
+/**
+ * Uploads a pack. A pack in the Lunii's own format is first refused by the server: the user is asked
+ * whether it is their creation (`confirmHomemade(name)`, a promise of a boolean), then it is sent
+ * again. Resolves with undefined when they say it is not.
+ */
+const uploadAskingHomemade = async (uuid, path, packData, progressHandler, confirmHomemade) => {
+    try {
+        return await uploadToLibrary(uuid, path, packData, progressHandler);
+    } catch (e) {
+        if (!confirmHomemade || e.code !== 'HOMEMADE_CONFIRMATION_REQUIRED') {
+            throw e;
+        }
+        return await confirmHomemade(path) ? uploadToLibrary(uuid, path, packData, progressHandler, true) : undefined;
+    }
+};
+
+export const actionUploadToLibrary = (uuid, path, packData, t, confirmHomemade) => {
     return dispatch => {
         let toastId = toast(t('toasts.library.uploading'), { autoClose: false });
-        return uploadToLibrary(uuid, path, packData,
+        return uploadAskingHomemade(uuid, path, packData,
             progressEvent => {
                 if (progressEvent.lengthComputable) {
                     // Capped below 1: a controlled progress bar that reaches 1 closes its toast, and the
@@ -781,8 +797,13 @@ export const actionUploadToLibrary = (uuid, path, packData, t) => {
                     console.log(`Uploaded ${progressEvent.loaded} of ${progressEvent.total}: ${progress}`);
                     toast.update(toastId, {progress: progress, autoClose: false});
                 }
-            })
+            }, confirmHomemade)
             .then(resp => {
+                if (resp === undefined) {
+                    // Not their creation: nothing was added, nothing failed
+                    toast.dismiss(toastId);
+                    return false;
+                }
                 if (resp.success) {
                     toast.update(toastId, {
                         progress: null,
@@ -813,30 +834,35 @@ export const actionUploadToLibrary = (uuid, path, packData, t) => {
  *
  * Resolves with {total, failed}, failed being the names of the files that were not imported.
  */
-export const actionUploadManyToLibrary = (files, t) => {
+export const actionUploadManyToLibrary = (files, t, confirmHomemade) => {
     return async dispatch => {
         const total = files.length;
         const failed = [];
+        const reasons = [];
         const label = (i) => t('toasts.library.uploadingMany', {current: i + 1, total, name: files[i].name});
         const toastId = toast(label(0), { autoClose: false });
         for (let i = 0; i < total; i++) {
             const file = files[i];
             toast.update(toastId, { render: label(i), progress: 0, autoClose: false });
             try {
-                const resp = await uploadToLibrary(null, file.name, file, progressEvent => {
+                const resp = await uploadAskingHomemade(null, file.name, file, progressEvent => {
                     if (progressEvent.lengthComputable) {
                         // Capped below 1: a controlled progress bar that reaches 1 closes its toast,
                         // and this one has to survive until the last file.
                         const progress = Math.min(progressEvent.loaded / progressEvent.total, 0.99);
                         toast.update(toastId, { progress, autoClose: false });
                     }
-                });
+                }, confirmHomemade);
                 if (!resp || !resp.success) {
                     failed.push(file.name);
                 }
             } catch (e) {
                 console.error('failed to upload pack to library: ' + file.name, e);
                 failed.push(file.name);
+                // Why the server refused it, which names the file
+                if (e.code === 'INVALID_REQUEST') {
+                    reasons.push(e.message);
+                }
             }
         }
         dispatch(actionRefreshLibrary(t));
@@ -848,10 +874,11 @@ export const actionUploadManyToLibrary = (files, t) => {
                 autoClose: 5000
             });
         } else {
+            const summary = t('toasts.library.uploadedManyPartial', {ok: total - failed.length, total, failed: failed.join(', ')});
             toast.update(toastId, {
                 progress: null,
                 type: toast.TYPE.ERROR,
-                render: t('toasts.library.uploadedManyPartial', {ok: total - failed.length, total, failed: failed.join(', ')}),
+                render: reasons.length === 0 ? summary : <>{summary}{reasons.map((reason, i) => <p key={i}>{reason}</p>)}</>,
                 autoClose: false
             });
         }

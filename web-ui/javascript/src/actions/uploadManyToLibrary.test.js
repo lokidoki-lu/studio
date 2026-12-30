@@ -107,3 +107,27 @@ test('keeps the progress bar below 1, which would close the batch toast', async 
     expect(progresses.length).toBeGreaterThan(0);
     progresses.forEach(progress => expect(progress).toBeLessThan(1));
 });
+
+/** What the server answers to a pack in the Lunii's own format, until the user confirms it. */
+const unconfirmed = () => Object.assign(new Error('format Lunii'), { code: 'HOMEMADE_CONFIRMATION_REQUIRED', status: 409 });
+
+test('asks whether a pack in the Lunii format is their creation, then sends it again', async () => {
+    libraryService.uploadToLibrary
+        .mockRejectedValueOnce(unconfirmed())
+        .mockResolvedValueOnce({ success: true })
+        .mockRejectedValueOnce(unconfirmed());
+    const confirm = jest.fn(name => Promise.resolve(name === 'a.zip'));
+
+    const result = await actionUploadManyToLibrary([file('a.zip'), file('b.zip')], t, confirm)(jest.fn());
+
+    expect(confirm.mock.calls).toEqual([['a.zip'], ['b.zip']]);
+    expect(libraryService.uploadToLibrary).toHaveBeenCalledTimes(3);
+    expect(libraryService.uploadToLibrary.mock.calls[1][4]).toBe(true);
+    expect(result).toEqual({ total: 2, failed: ['b.zip'] });
+});
+
+test('shows why the server refused a file', async () => {
+    libraryService.uploadToLibrary.mockRejectedValue(Object.assign(new Error('« a.zip » contient 2 packs'), { code: 'INVALID_REQUEST' }));
+    await actionUploadManyToLibrary([file('a.zip')], t)(jest.fn());
+    expect(JSON.stringify(toast.update.mock.calls.pop()[1].render)).toContain('contient 2 packs');
+});

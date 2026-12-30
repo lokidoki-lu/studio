@@ -47,7 +47,7 @@ class YoutubePackRealCheckTest {
         System.setProperty(LibraryService.TMP_DIR_PROP, tmp.resolve("tmp") + File.separator);
         try {
             LibraryService libraryService = new LibraryService(new DatabaseMetadataService(true));
-            YoutubePackService service = new YoutubePackService(new TitleVoiceService(), libraryService);
+            YoutubePackService service = new YoutubePackService(new TitleVoiceService(), libraryService, new YoutubeToolsInstaller());
             System.out.println("tools: " + service.tools(true).toJson().encode());
             long start = System.currentTimeMillis();
             YoutubePackJob job = service.start(YoutubePackRequest.fromJson(new JsonObject()

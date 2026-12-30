@@ -220,7 +220,8 @@ public class LibraryController {
             }
             boolean added;
             try {
-                added = libraryService.addPackFile(packPath, ctx.fileUploads().iterator().next().uploadedFileName());
+                added = libraryService.addPackFile(packPath, ctx.fileUploads().iterator().next().uploadedFileName(),
+                        "true".equals(ctx.request().getFormAttribute("homemade")));
             } catch (StoryTellerException e) {
                 // Refused (an archive that may hold a pack from a Lunii): said as such, not a 500
                 LOGGER.error("Pack was not added to library", e);

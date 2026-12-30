@@ -168,7 +168,7 @@ class LibraryPathConfinementTest {
                 assertFalse(service.deletePack(name), "refused: " + name);
             }
             Path uploaded = writeTemporary("u.zip", "x");
-            assertTrue(service.addPackFile("console.zip", uploaded.toString()), "an ordinary name that merely starts like one");
+            assertTrue(service.addPackFile("console.pack", uploaded.toString()), "an ordinary name that merely starts like one");
         }
 
         @Test
@@ -244,13 +244,13 @@ class LibraryPathConfinementTest {
         void directChildIsUploaded() throws IOException {
             Path uploaded = writeTemporary("uploaded.zip", "first");
 
-            assertTrue(service.addPackFile("pack.zip", uploaded.toString()));
-            assertEquals("first", read(library.resolve("pack.zip")));
+            assertTrue(service.addPackFile("pack.pack", uploaded.toString()));
+            assertEquals("first", read(library.resolve("pack.pack")));
 
             // Replacing a pack in place is a designed flow; the confinement must not change it.
             Path second = writeTemporary("second.zip", "second");
-            assertTrue(service.addPackFile("pack.zip", second.toString()));
-            assertEquals("second", read(library.resolve("pack.zip")));
+            assertTrue(service.addPackFile("pack.pack", second.toString()));
+            assertEquals("second", read(library.resolve("pack.pack")));
         }
 
         @Test

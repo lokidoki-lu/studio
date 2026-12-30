@@ -734,6 +734,12 @@
       }
     },
     "library": {
+      "homemade": {
+        "title": "Pack in Lunii format",
+        "content": "“{{name}}” is in the Lunii format. Is it a story you created?",
+        "official": "STUdio does not import official packs bought from Lunii.",
+        "confirm": "Yes, I created it"
+      },
       "removeFromDevice": {
         "title": "Confirm removal",
         "content": "Remove pack from device?"

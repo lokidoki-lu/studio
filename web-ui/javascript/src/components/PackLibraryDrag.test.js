@@ -147,3 +147,27 @@ describe('device zone drag leave', () => {
         expect(props.reorderOnDevice).not.toHaveBeenCalled();
     });
 });
+
+describe('import of a pack in the Lunii format', () => {
+
+    const importAndAnswer = async (button) => {
+        const props = actions();
+        await render({device: deviceWith('A'), ...props});
+        const input = container.querySelector('#upload');
+        act(() => { Simulate.change(input, {target: {files: [{name: 'loup.zip', type: 'application/zip'}], value: 'x'}}); });
+        const confirmHomemade = props.uploadPackToLibrary.mock.calls[0][2];
+        let answer;
+        act(() => { confirmHomemade('loup.zip').then(a => { answer = a; }); });
+        const modal = container.querySelector('#modal-confirm-homemade');
+        expect(modal.textContent).toContain('loup.zip');
+        act(() => { Simulate.click(modal.querySelectorAll('.modal-footer button')[button]); });
+        await flush();
+        expect(container.querySelector('#modal-confirm-homemade')).toBeNull();
+        return answer;
+    };
+
+    it('asks whether it is their creation', async () => {
+        expect(await importAndAnswer(1)).toBe(true);
+        expect(await importAndAnswer(0)).toBe(false);
+    });
+});
